@@ -277,3 +277,36 @@
   p.after(' ',b);
  };
 })();
+
+/* ===== Lead POA: send via WhatsApp (manual wa.me tap, no auto-send) (added Nov 28) ===== */
+;(function(){
+ const prev=window.mkLeadPoa;if(typeof prev!=='function')return;
+ const normPhone=v=>{let d=String(v||'').replace(/[\u0660-\u0669]/g,x=>String(x.charCodeAt(0)-0x660)).replace(/[^0-9]/g,'');if(d.startsWith('00'))d=d.slice(2);if(/^01\d{9}$/.test(d))d='20'+d.slice(1);else if(/^1\d{9}$/.test(d))d='20'+d;return /^\d{10,15}$/.test(d)?d:''};
+ function message(o){
+  const g=n=>(o.querySelector('[name="'+n+'"]')?.value||'').trim();
+  const ags=[...o.querySelectorAll('.mkp-ag')].map(r=>({n:(r.querySelector('[name=an]')?.value||'').trim(),i:(r.querySelector('[name=ai]')?.value||'').trim()})).filter(a=>a.n||a.i);
+  const body=(o.querySelector('.kp-body')?.textContent||'').trim();
+  const t=o.querySelector('[name="title"]')?.value||'';
+  const L=['مسودة توكيل رسمي عام في القضايا','',(t+' / '+g('name')+(g('nid')?' – ب.ق '+g('nid'):'')).trim()];
+  if(g('address'))L.push('ومقيم في '+g('address'));
+  L.push('وقرر أنه وكل عنه كلا من:');
+  ags.forEach(a=>L.push('- '+a.n+(a.i?' – '+a.i:'')));
+  L.push('',body,'','برجاء مراجعة البيانات وإفادتنا قبل التوثيق.');
+  return L.join('\n');
+ }
+ window.mkLeadPoa=function(lead){
+  prev.apply(this,arguments);
+  const o=document.getElementById('mkLeadPoaModal');if(!o||o.querySelector('[data-wa]'))return;
+  const p=o.querySelector('[data-print]');if(!p)return;
+  const b=document.createElement('button');b.type='button';b.className='btn goldbtn';b.dataset.wa='1';b.textContent='📲 إرسال واتساب';
+  b.onclick=()=>{
+   if(!(o.querySelector('[name="name"]')?.value||'').trim())return alert('اكتب اسم الموكل أولا.');
+   if(!o.querySelector('.mkp-ag [name=an]')?.value?.trim())return alert('اختر الوكيل أو أضف اسمه أولا.');
+   let ph=normPhone(lead&&lead.phone);
+   if(!ph){const x=prompt('رقم واتساب الموكل (مثال 01012345678):')||'';ph=normPhone(x);if(!ph)return alert('رقم غير صالح.')}
+   window.open('https://wa.me/'+ph+'?text='+encodeURIComponent(message(o)),'_blank','noopener');
+  };
+  p.before(b,' ');
+ };
+ window.mkPoaWaMessage=message;window.mkPoaWaPhone=normPhone;
+})();
