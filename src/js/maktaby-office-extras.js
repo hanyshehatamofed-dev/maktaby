@@ -443,3 +443,26 @@
   return r;
  };
 })();
+
+/* ===== Dashboard: prospective clients counter works before the CRM screen is opened (added Nov 29) ===== */
+;(function(){
+ let cache=null,busy=false,at=0;
+ const isMgr=()=>{try{return typeof canManageOffice==='function'&&canManageOffice()}catch(_){return false}};
+ function patch(){
+  if(cache===null||typeof page==='undefined'||page!=='dashboard')return;
+  if(typeof crmState!=='undefined'&&Array.isArray(crmState.rows))return;
+  const lab=[...document.querySelectorAll('#app *')].find(e=>e.children.length===0&&e.textContent.trim()==='عميل محتمل');
+  if(!lab)return;
+  const card=lab.parentElement;if(!card)return;
+  const num=[...card.querySelectorAll('*')].find(e=>e.children.length===0&&/^\d+$/.test(e.textContent.trim()));
+  if(num&&num.textContent.trim()!==String(cache))num.textContent=String(cache);
+ }
+ async function load(){
+  if(busy||!isMgr()||typeof sb==='undefined')return;
+  if(cache!==null&&Date.now()-at<60000)return;
+  busy=true;
+  try{const r=await sb.from('crm_leads').select('lead_status');if(!r.error&&Array.isArray(r.data)){cache=r.data.filter(x=>!['تم التعاقد','مؤرشف'].includes(x.lead_status)).length;at=Date.now()}}catch(_){}
+  busy=false;patch();
+ }
+ try{const prior=render;render=function(){const r=prior.apply(this,arguments);try{if(page==='dashboard'&&isMgr()&&typeof crmState==='undefined'){patch();load()}}catch(_){}return r}}catch(_){}
+})();
