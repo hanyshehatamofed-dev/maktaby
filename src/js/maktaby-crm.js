@@ -306,12 +306,12 @@
   try{
    const d=fr.contentDocument;d.open();d.write('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>'+P.CSS.replace(/@page\{[^}]*\}/,'')+'html,body{margin:0;background:#fff}body{padding:30px;width:'+(PW-60)+'px}.kp-pg{min-height:0}</style></head><body>'+P.pageHtml(f)+'</body></html>');d.close();
    await new Promise(r=>setTimeout(r,250));
-   const H=Math.max(PH,Math.ceil(d.documentElement.scrollHeight));
+   const H=Math.max(200,Math.ceil(d.body.getBoundingClientRect().height));
    const css=[...d.querySelectorAll('style')].map(s=>s.textContent).join('').replace(/&/g,'&amp;').replace(/</g,'&lt;');
    const body=new XMLSerializer().serializeToString(d.body);
    const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+PW+'" height="'+H+'"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" dir="rtl" style="width:'+PW+'px;background:#fff;font-family:Tahoma,Arial,sans-serif"><style>'+css+'</style>'+body.replace(/^<body[^>]*>/,'').replace(/<\/body>$/,'')+'</div></foreignObject></svg>';
    const img=new Image();await new Promise((res,rej)=>{img.onload=res;img.onerror=()=>rej(new Error('render'));img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)});
-   const S=2,pages=Math.max(1,Math.ceil(H/PH)),jp=[];
+   const S=2,pages=Math.max(1,Math.ceil((H-16)/PH)),jp=[];
    for(let k=0;k<pages;k++){const cv=document.createElement('canvas');cv.width=PW*S;cv.height=PH*S;const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);x.drawImage(img,0,k*PH,PW,PH,0,0,PW*S,PH*S);
     const u=cv.toDataURL('image/jpeg',0.92);const bin=atob(u.split(',')[1]);const by=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)by[i]=bin.charCodeAt(i);jp.push({bytes:by,w:cv.width,h:cv.height})}
    return pdfFromJpegs(jp);
