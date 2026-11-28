@@ -311,8 +311,8 @@
    const body=new XMLSerializer().serializeToString(d.body);
    const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+PW+'" height="'+H+'"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" dir="rtl" style="width:'+PW+'px;background:#fff;font-family:Tahoma,Arial,sans-serif"><style>'+css+'</style>'+body.replace(/^<body[^>]*>/,'').replace(/<\/body>$/,'')+'</div></foreignObject></svg>';
    const img=new Image();await new Promise((res,rej)=>{img.onload=res;img.onerror=()=>rej(new Error('render'));img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)});
-   const S=2,pages=Math.max(1,Math.ceil((H-16)/PH)),jp=[];
-   for(let k=0;k<pages;k++){const cv=document.createElement('canvas');cv.width=PW*S;cv.height=PH*S;const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);x.drawImage(img,0,k*PH,PW,PH,0,0,PW*S,PH*S);
+   const S=2,pages=H<=PH*1.15?1:Math.ceil(H/PH),jp=[];
+   for(let k=0;k<pages;k++){const cv=document.createElement('canvas');cv.width=PW*S;cv.height=PH*S;const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);if(pages===1&&H>PH){const fz=PH/H;x.drawImage(img,0,0,PW,H,PW*S*(1-fz)/2,0,PW*S*fz,PH*S)}else x.drawImage(img,0,k*PH,PW,PH,0,0,PW*S,PH*S);
     const u=cv.toDataURL('image/jpeg',0.92);const bin=atob(u.split(',')[1]);const by=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)by[i]=bin.charCodeAt(i);jp.push({bytes:by,w:cv.width,h:cv.height})}
    return pdfFromJpegs(jp);
   }finally{fr.remove()}
