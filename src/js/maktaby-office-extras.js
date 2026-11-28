@@ -419,3 +419,27 @@
  try{let q=null;new MutationObserver(()=>{if(q)return;q=setTimeout(()=>{q=null;try{inject()}catch(e){}},150)}).observe(document.body,{childList:true,subtree:true})}catch(_){}
  window.mkWaMessage=message;window.mkWaNormPhone=normPhone;
 })();
+
+/* ===== Clients screen: keep the search box focused while typing (added Nov 28) ===== */
+;(function(){
+ if(typeof renderClientsV54!=='function')return;
+ const orig=renderClientsV54;
+ let last={v:'',s:0,e:0};
+ document.addEventListener('input',e=>{const t=e.target;if(t&&t.matches&&t.matches('input.search[type="search"]'))last={v:t.value,s:t.selectionStart,e:t.selectionEnd}},true);
+ renderClientsV54=async function(){
+  const a=document.activeElement;
+  const ph=(a&&a.matches&&a.matches('input.search[type="search"]'))?(a.getAttribute('placeholder')||''):null;
+  const r=await orig.apply(this,arguments);
+  try{
+   if(ph!==null&&page==='clients'){
+    const t=[...document.querySelectorAll('input.search[type="search"]')].find(el=>(el.getAttribute('placeholder')||'')===ph);
+    if(t&&document.activeElement!==t){
+     t.focus({preventScroll:true});
+     const n=t.value.length;const same=t.value===last.v;
+     try{t.setSelectionRange(same?Math.min(last.s,n):n,same?Math.min(last.e,n):n)}catch(_){}
+    }
+   }
+  }catch(e){}
+  return r;
+ };
+})();
