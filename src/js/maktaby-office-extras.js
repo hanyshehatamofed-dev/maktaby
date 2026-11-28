@@ -433,7 +433,7 @@
    if(ok)out.push({name:it.name,s:(it.n.indexOf(toks[0])===0?0:1)*1000+it.n.length})}
   out.sort((a,b)=>a.s-b.s);return out.slice(0,max).map(x=>x.name);
  }
- let box=null,cur=null,hi=-1,cache=new WeakMap();
+ let box=null,cur=null,hi=-1,skip=0,cache=new WeakMap();
  function ensureBox(){if(box)return box;box=document.createElement('div');box.id='mkCsBox';box.setAttribute('role','listbox');box.dir='rtl';
   const s=box.style;s.position='fixed';s.zIndex='2147483000';s.background='#fff';s.color='#172536';s.border='1px solid #cbd5e1';s.borderRadius='10px';s.boxShadow='0 8px 28px #0004';s.maxHeight='320px';s.overflow='auto';s.display='none';s.fontSize='15px';
   box.addEventListener('mousedown',e=>e.preventDefault());document.body.appendChild(box);return box}
@@ -445,9 +445,9 @@
  function place(inp){const r=inp.getBoundingClientRect();const b=ensureBox();b.style.left=Math.max(4,r.left)+'px';b.style.top=(r.bottom+2)+'px';b.style.width=Math.max(220,r.width)+'px';
   if(r.bottom+330>window.innerHeight&&r.top>330){b.style.top=Math.max(4,r.top-2-Math.min(320,b.scrollHeight))+'px'}}
  function hide(){if(box)box.style.display='none';hi=-1}
- function pick(name){if(!cur)return;cur.value=name;cur.dispatchEvent(new Event('input',{bubbles:true}));cur.dispatchEvent(new Event('change',{bubbles:true}));hide();try{cur.setCustomValidity('')}catch(e){}}
+ function pick(name){if(!cur)return;skip=Date.now()+500;cur.value=name;cur.dispatchEvent(new Event('input',{bubbles:true}));cur.dispatchEvent(new Event('change',{bubbles:true}));hide();try{cur.setCustomValidity('')}catch(e){}}
  function paint(){
-  const inp=cur;if(!inp)return;const b=ensureBox();const res=search(inp.value,itemsFor(inp),8);
+  if(Date.now()<skip)return;const inp=cur;if(!inp)return;const b=ensureBox();const res=search(inp.value,itemsFor(inp),8);
   b.textContent='';hi=-1;
   if(!res.length){const d=document.createElement('div');d.textContent='لا يوجد موكل مسجل بهذا الاسم. جرّب جزءًا آخر من الاسم، أو سجّل الموكل أولًا.';const s=d.style;s.padding='10px 12px';s.color='#64748b';s.fontSize='13px';b.appendChild(d)}
   res.forEach((name,i)=>{const d=document.createElement('div');d.setAttribute('role','option');d.textContent=name;d.dataset.i=i;const s=d.style;s.padding='10px 12px';s.cursor='pointer';s.borderBottom='1px solid #eef2f7';
