@@ -161,6 +161,7 @@
   const main=`<p align="center"><b>حضــــر</b></p><p><b>${X(princ)}</b></p><p>ومقيم في ${dots(g('address'),30)}</p><p>وقرر أنه وكل عنه كلا من:</p>${ags.length?ags.map(a=>`<p><b>${X(a.n)} &nbsp;&nbsp;&nbsp; ${X(a.i)}</b></p>`).join(''):'<p><b>................................ &nbsp;&nbsp; ................</b></p>'}<p style="text-align:justify">${X(body)}</p><p>&nbsp;</p><table width="100%"><tr><td align="center"><b>الموكل</b></td><td align="center"><b>الموثق</b></td></tr></table>`;
   return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>توكيل رسمي عام في القضايا</title><!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom><w:BiDi/></w:WordDocument></xml><![endif]--><style>@page Section1{size:21cm 29.7cm;margin:1.5cm;mso-page-orientation:portrait}div.Section1{page:Section1}body{font-family:'Traditional Arabic',Tahoma,Arial,sans-serif;direction:rtl;text-align:right;font-size:13pt;line-height:1.7}p{margin:2pt 0}</style></head><body dir="rtl"><div class="Section1"><p align="center">وزارة العدل<br>مصلحة الشهر العقاري</p><p align="center" style="font-size:16pt"><b><u>توكيل رسمي عام في القضايا</u></b></p><table border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse;width:60%;margin-right:0"><tr><td>إنه في يوم ........ الموافق ${dd}<br>مكتب توثيق مكتب: ${dots(g('office'),22)} &nbsp; في تمام الساعة ${dots(g('time'),6)}<br>أمامنا نحن: ${dots(g('notary'),28)} موثق العقود بالمكتب المذكور</td></tr></table><p>&nbsp;</p><table width="100%" cellspacing="6"><tr><td valign="top" style="border:1px solid #000;padding:8pt">${main}</td><td valign="top" width="22%">${side}</td></tr></table></div></body></html>`;
  }
+ window.mkPoaWordDoc=wordDoc;
  const prev=window.mkLeadPoa;
  window.mkLeadPoa=function(lead){
   prev.apply(this,arguments);
@@ -244,6 +245,7 @@
    const fr=document.createElement('iframe');fr.style.cssText='position:fixed;left:-9999px;width:800px;height:1000px';document.body.append(fr);const d=fr.contentDocument;d.open();d.write('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>توكيل رسمي عام في القضايا</title><style>'+CSS+'</style></head><body>'+pageHtml(f)+'</body></html>');d.close();
    setTimeout(()=>{try{fr.contentWindow.focus();fr.contentWindow.print()}catch(e){alert('تعذر بدء الطباعة')}setTimeout(()=>fr.remove(),60000)},400)};
  };
+ window.mkPoaParts={CSS,pageHtml,readForm};
  const oldIssue=window.crmIssuePoaV87;
  window.crmIssuePoaV87=async function(id){
   if(typeof canManageOffice==='function'&&!canManageOffice())return alert('إصدار التوكيل متاح للمدير ومديرة المكتب فقط.');
@@ -275,5 +277,77 @@
   b.onclick=()=>{const nm=o.querySelector('[name="name"]').value.trim();if(!nm)return alert('اكتب اسم الموكل أولا.');
    const blob=new Blob(['\ufeff',wordDoc(o)],{type:'application/msword'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='توكيل-'+nm.replace(/[\\/:*?"<>|]+/g,'-')+'.doc';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
   p.after(' ',b);
+ };
+})();
+
+/* ===== Lead POA: send PDF + Word on WhatsApp (manual, no auto-send) (added Nov 28) ===== */
+;(function(){
+ const prev=window.mkLeadPoa;if(typeof prev!=='function'||!window.mkPoaParts||!window.mkPoaWordDoc)return;
+ const P=window.mkPoaParts;
+ const normPhone=v=>{let d=String(v||'').replace(/[\u0660-\u0669]/g,x=>String(x.charCodeAt(0)-0x660)).replace(/[^0-9]/g,'');if(d.startsWith('00'))d=d.slice(2);if(/^01\d{9}$/.test(d))d='20'+d.slice(1);else if(/^1\d{9}$/.test(d))d='20'+d;return /^\d{10,15}$/.test(d)?d:''};
+ const PW=794,PH=1123;
+ function pdfFromJpegs(jpgs){ // jpgs: [{bytes:Uint8Array,w,h}] -> Uint8Array (A4, one image per page)
+  const enc=new TextEncoder();const parts=[];let len=0;const offs=[];
+  const push=b=>{const u=typeof b==='string'?enc.encode(b):b;parts.push(u);len+=u.length};
+  const n=jpgs.length;push('%PDF-1.4\n');
+  const obj=(i,body)=>{offs[i]=len;push(i+' 0 obj\n');if(typeof body==='string')push(body);else body();push('\nendobj\n')};
+  obj(1,'<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2,'<< /Type /Pages /Kids ['+jpgs.map((_,k)=>(3+k*3)+' 0 R').join(' ')+'] /Count '+n+' >>');
+  jpgs.forEach((j,k)=>{const pg=3+k*3,im=pg+1,ct=pg+2;
+   obj(pg,'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 '+im+' 0 R >> >> /Contents '+ct+' 0 R >>');
+   obj(im,()=>{push('<< /Type /XObject /Subtype /Image /Width '+j.w+' /Height '+j.h+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+j.bytes.length+' >>\nstream\n');push(j.bytes);push('\nendstream')});
+   const c='q 595.28 0 0 841.89 0 0 cm /Im0 Do Q';obj(ct,'<< /Length '+c.length+' >>\nstream\n'+c+'\nendstream');});
+  const xr=len;const total=2+n*3;let x='xref\n0 '+(total+1)+'\n0000000000 65535 f \n';for(let i=1;i<=total;i++)x+=String(offs[i]).padStart(10,'0')+' 00000 n \n';
+  push(x+'trailer\n<< /Size '+(total+1)+' /Root 1 0 R >>\nstartxref\n'+xr+'\n%%EOF');
+  const out=new Uint8Array(len);let p=0;parts.forEach(u=>{out.set(u,p);p+=u.length});return out}
+ async function buildPdf(o){
+  const f=P.readForm(o);
+  const fr=document.createElement('iframe');fr.style.cssText='position:fixed;left:-9999px;top:0;width:'+PW+'px;height:'+PH+'px;border:0';document.body.append(fr);
+  try{
+   const d=fr.contentDocument;d.open();d.write('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>'+P.CSS.replace(/@page\{[^}]*\}/,'')+'html,body{margin:0;background:#fff}body{padding:30px;width:'+(PW-60)+'px}.kp-pg{min-height:0}</style></head><body>'+P.pageHtml(f)+'</body></html>');d.close();
+   await new Promise(r=>setTimeout(r,250));
+   const H=Math.max(200,Math.ceil(d.body.getBoundingClientRect().height));
+   const css=[...d.querySelectorAll('style')].map(s=>s.textContent).join('').replace(/&/g,'&amp;').replace(/</g,'&lt;');
+   const body=new XMLSerializer().serializeToString(d.body);
+   const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+PW+'" height="'+H+'"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" dir="rtl" style="width:'+PW+'px;background:#fff;font-family:Tahoma,Arial,sans-serif"><style>'+css+'</style>'+body.replace(/^<body[^>]*>/,'').replace(/<\/body>$/,'')+'</div></foreignObject></svg>';
+   const img=new Image();await new Promise((res,rej)=>{img.onload=res;img.onerror=()=>rej(new Error('render'));img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)});
+   const S=2,pages=H<=PH*1.15?1:Math.ceil(H/PH),jp=[];
+   for(let k=0;k<pages;k++){const cv=document.createElement('canvas');cv.width=PW*S;cv.height=PH*S;const x=cv.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);if(pages===1&&H>PH){const fz=PH/H;x.drawImage(img,0,0,PW,H,PW*S*(1-fz)/2,0,PW*S*fz,PH*S)}else x.drawImage(img,0,k*PH,PW,PH,0,0,PW*S,PH*S);
+    const u=cv.toDataURL('image/jpeg',0.92);const bin=atob(u.split(',')[1]);const by=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)by[i]=bin.charCodeAt(i);jp.push({bytes:by,w:cv.width,h:cv.height})}
+   return pdfFromJpegs(jp);
+  }finally{fr.remove()}
+ }
+ function dl(file){const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),8000)}
+ window.mkPoaBuildPdf=buildPdf;
+ window.mkLeadPoa=function(lead){
+  prev.apply(this,arguments);
+  const o=document.getElementById('mkLeadPoaModal');if(!o||o.querySelector('[data-wa]'))return;
+  const anchor=o.querySelector('[data-print]');if(!anchor)return;
+  const b=document.createElement('button');b.type='button';b.className='btn goldbtn';b.dataset.wa='1';b.textContent='📲 إرسال واتساب (PDF + Word)';
+  b.onclick=async()=>{
+   const nm=(o.querySelector('[name="name"]')?.value||'').trim();
+   if(!nm)return alert('اكتب اسم الموكل أولا.');
+   if(!(o.querySelector('.mkp-ag [name=an]')?.value||'').trim())return alert('اختر الوكيل أو أضف اسمه أولا.');
+   const old=b.textContent;b.disabled=true;b.textContent='جارٍ تجهيز الملفين...';
+   try{
+    const safe=nm.replace(/[\\/:*?"<>|]+/g,'-');
+    const word=new File(['\ufeff',window.mkPoaWordDoc(o)],'توكيل-'+safe+'.doc',{type:'application/msword'});
+    let pdf=null;try{const by=await buildPdf(o);pdf=new File([by],'توكيل-'+safe+'.pdf',{type:'application/pdf'})}catch(e){console.warn('poa pdf',e)}
+    const files=pdf?[pdf,word]:[word];
+    const text='مرفق مسودة التوكيل الرسمي العام في القضايا (PDF وWord). برجاء مراجعة البيانات وإفادتنا قبل التوثيق.';
+    let shared=false;
+    try{if(navigator.canShare&&navigator.canShare({files})){await navigator.share({files,text});shared=true}}catch(e){if(e&&e.name==='AbortError'){shared=true}}
+    if(!shared){
+     files.forEach((f,i)=>setTimeout(()=>dl(f),i*400));
+     let ph=normPhone(lead&&lead.phone);
+     if(!ph){const x=prompt('رقم واتساب الموكل (مثال 01012345678)، أو اتركه فارغًا لفتح واتساب بدون رقم:')||'';ph=normPhone(x)}
+     setTimeout(()=>{window.open('https://wa.me/'+ph+'?text='+encodeURIComponent(text),'_blank','noopener')},1200);
+     alert('تم تنزيل '+(pdf?'ملفي PDF وWord':'ملف Word')+(pdf?'':' (تعذر تجهيز PDF، استخدم زر الطباعة / PDF)')+'. افتح المحادثة في واتساب وأرفقهما بزر المشبك ثم أرسل.');
+    }
+   }catch(e){alert('تعذر التجهيز: '+(e.message||e))}
+   finally{b.disabled=false;b.textContent=old}
+  };
+  anchor.before(b,' ');
+  const h=o.querySelector('h2');if(h)h.textContent='توكيل رسمي عام في القضايا — إرسال PDF وWord';
  };
 })();
