@@ -466,3 +466,40 @@
  }
  try{const prior=render;render=function(){const r=prior.apply(this,arguments);try{if(page==='dashboard'&&isMgr()&&typeof crmState==='undefined'){patch();load()}}catch(_){}return r}}catch(_){}
 })();
+
+/* ===== Fixed monthly obligations: instant edits, lighter sync, alphabetical order (added Nov 29) ===== */
+;(function(){
+ if(typeof activeFixedCommitmentEntries!=='function'||typeof deleteFixedCommitmentV54!=='function')return;
+ const col=new Intl.Collator('ar',{sensitivity:'base',numeric:true});
+ const nz=v=>String(v||'').trim().replace(/\s+/g,' ').replace(/[\u064B-\u065F\u0640]/g,'').replace(/[\u0623\u0625\u0622]/g,'\u0627').replace(/\u0649/g,'\u064A').replace(/\u0629/g,'\u0647');
+ // 1) Alphabetical list. Each entry keeps its original index, so edit/delete/pay still hit the right row.
+ const origEntries=activeFixedCommitmentEntries;
+ activeFixedCommitmentEntries=function(rows){
+  return origEntries(rows).sort((a,b)=>col.compare(nz(a.commitment.title),nz(b.commitment.title))||(Number(a.commitment.amount)||0)-(Number(b.commitment.amount)||0)||(Number(a.commitment.dueDay)||0)-(Number(b.commitment.dueDay)||0)||a.index-b.index);
+ };
+ // 2) Lighter, ordered save: only the financial record (commitments live there), serialized so rapid actions never conflict.
+ let chain=Promise.resolve();
+ function fastSave(){
+  try{localStorage.setItem(STORAGE_KEY,JSON.stringify(db))}catch(_){}
+  render();
+  if(!currentUser||!canManageOffice())return chain;
+  try{setCloudStatus('جارٍ المزامنة...')}catch(_){}
+  chain=chain.then(async()=>{
+   try{await persistFinancialStateAtomic(db,'تعذر حفظ الالتزامات');try{setCloudStatus('تم الحفظ والمزامنة')}catch(_){}try{render()}catch(_){}}
+   catch(e){try{setCloudStatus('تعذر المزامنة: '+(e.message||e))}catch(_){}console.error(e);alert('تم الحفظ محليًا، لكن تعذرت المزامنة مع الإنترنت: '+(e.message||e))}
+  });
+  return chain;
+ }
+ function wrap(name){
+  const orig=window[name]||globalThis[name];if(typeof orig!=='function')return;
+  const w=function(){
+   if(typeof isAdmin!=='function'||!isAdmin())return orig.apply(this,arguments);
+   const s=save;save=fastSave;
+   try{return orig.apply(this,arguments)}finally{save=s}
+  };
+  try{globalThis[name]=w}catch(_){}
+  try{window[name]=w}catch(_){}
+ }
+ ['addFixedCommitmentV54','editFixedCommitmentV54','deleteFixedCommitmentV54'].forEach(wrap);
+ window.mkFixedCommitmentsFast=true;
+})();
