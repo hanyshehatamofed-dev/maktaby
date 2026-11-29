@@ -466,3 +466,27 @@
  }
  try{const prior=render;render=function(){const r=prior.apply(this,arguments);try{if(page==='dashboard'&&isMgr()&&typeof crmState==='undefined'){patch();load()}}catch(_){}return r}}catch(_){}
 })();
+
+/* ===== Faster tab switching: long tables (clients, POA register) draw the first rows, rest on demand (added Nov 29) ===== */
+;(function(){
+ const LIMIT=100,STEP=150;
+ function trim(){
+  try{
+   const tb=document.querySelector('#app table tbody');if(!tb||tb.querySelector('#mkMoreRow'))return;
+   const rows=[...tb.children].filter(r=>r.tagName==='TR');
+   if(rows.length<=LIMIT+30)return;
+   const rest=rows.slice(LIMIT);rest.forEach(r=>r.remove());
+   const cols=(tb.closest('table').querySelector('thead tr')||{children:[1]}).children.length||8;
+   const tr=document.createElement('tr');tr.id='mkMoreRow';
+   const td=document.createElement('td');td.colSpan=cols;td.style.cssText='text-align:center;padding:14px';
+   const b=document.createElement('button');b.type='button';b.className='btn light';
+   const label=()=>'عرض المزيد ('+rest.length+' متبقي) — أو استخدم البحث';
+   b.textContent=label();
+   b.onclick=()=>{const part=rest.splice(0,STEP);part.forEach(r=>tr.before(r));if(rest.length)b.textContent=label();else tr.remove()};
+   td.append(b);tr.append(td);tb.append(tr);
+  }catch(e){console.warn('mk trim',e)}
+ }
+ try{const prior=render;render=function(){const r=prior.apply(this,arguments);if(typeof page!=='undefined'&&page==='poa')trim();return r}}catch(_){}
+ try{if(typeof renderClientsV54==='function'){const o=renderClientsV54;renderClientsV54=async function(){const r=await o.apply(this,arguments);if(page==='clients')trim();return r}}}catch(_){}
+ window.mkTrimLongTable=trim;
+})();
