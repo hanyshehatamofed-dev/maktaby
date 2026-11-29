@@ -473,7 +473,17 @@
  function trim(){
   try{
    const tb=document.querySelector('#app table tbody');if(!tb||tb.querySelector('#mkMoreRow'))return;
-   const rows=[...tb.children].filter(r=>r.tagName==='TR');
+   let rows=[...tb.children].filter(r=>r.tagName==='TR');
+   // Alphabetical over the WHOLE list before paging. Serial numbers are only displayed, never changed.
+   if(page==='poa'||page==='clients'){
+    const nz=s=>String(s||'').trim().replace(/\s+/g,' ').replace(/[\u064B-\u065F\u0640]/g,'').replace(/[\u0623\u0625\u0622]/g,'\u0627').replace(/\u0649/g,'\u064A').replace(/\u0629/g,'\u0647');
+    const col=new Intl.Collator('ar',{sensitivity:'base',numeric:true});
+    const ni=page==='poa'?1:0;
+    const keyed=rows.map((r,i)=>({r,i,k:nz((r.children[ni]||{}).textContent),s:page==='poa'?(Number((r.children[0]||{}).textContent)||0):0}));
+    keyed.sort((x,y)=>col.compare(x.k,y.k)||(x.s-y.s)||(x.i-y.i));
+    keyed.forEach((o,j)=>{const dup=o.k&&((keyed[j-1]&&keyed[j-1].k===o.k)||(keyed[j+1]&&keyed[j+1].k===o.k));if(dup){o.r.style.background='#fff7e0';o.r.title='اسم مكرر'}});
+    rows=keyed.map(o=>o.r);rows.forEach(r=>tb.append(r));
+   }
    if(rows.length<=LIMIT+30)return;
    const rest=rows.slice(LIMIT);rest.forEach(r=>r.remove());
    const cols=(tb.closest('table').querySelector('thead tr')||{children:[1]}).children.length||8;
