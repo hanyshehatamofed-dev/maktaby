@@ -542,6 +542,22 @@
 ;(function(){
  const IDS=['maktabyExpenseClientListV10','mkExpEditClientListV10','maktabyTaskClientListV1091'];
  const SEL=IDS.map(i=>'input[list="'+i+'"]').join(',');
+ // Another script (smart auto-fill) can swap the input's list attribute, so also find the client field by name inside its own form.
+ function findList(t){const l=t.getAttribute&&t.getAttribute('list');if(l&&IDS.indexOf(l)>=0)return l;
+  if(!t||t.tagName!=='INPUT'||!/client/i.test(t.name||''))return '';
+  const c=t.closest('form,#modal,[role=dialog]');if(!c)return '';
+  for(const id of IDS){if(c.querySelector('datalist[id="'+id+'"]'))return id}return ''}
+ // Expense form: the client must be an existing client or "مصروفات عامة" (no free-typed names).
+ document.addEventListener('submit',e=>{try{
+  if(typeof formType==='undefined'||formType!=='expense')return;
+  const f=e.target;if(!f||f.id!=='form')return;
+  const inp=f.querySelector('input[name="client"]');if(!inp)return;
+  const nzc=s=>String(s||'').replace(/[\u064B-\u065F\u0640]/g,'').replace(/\s+/g,' ').trim().toLocaleLowerCase('ar');
+  const v=nzc(inp.value);
+  if(v==='مصروفات عامة'||(db.clients||[]).some(c=>nzc(c.name)===v&&v))return;
+  e.preventDefault();e.stopImmediatePropagation();
+  alert('الاسم غير مسجل في العملاء. اختر اسمًا من القائمة أو اكتب «مصروفات عامة».');inp.focus();
+ }catch(err){console.warn('mk expense client check',err)}},true);
  const norm=v=>String(v||'').replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[\u0660-\u0669]/g,d=>String(d.charCodeAt(0)-0x660)).trim().replace(/\s+/g,' ').toLocaleLowerCase('ar').replace(/[\u0623\u0625\u0622]/g,'\u0627').replace(/\u0649/g,'\u064A').replace(/\u0629/g,'\u0647');
  function search(q,items,max){
   const toks=norm(q).split(' ').filter(Boolean);max=max||8;
@@ -574,10 +590,10 @@
   b.style.display='block';place(inp)}
  function mark(i){if(!box)return;const k=box.querySelectorAll('[role=option]');k.forEach((e,j)=>{e.style.background=j===i?'#e8f0fe':''});hi=i}
  function setup(inp){
-  if(inp.dataset.mkCs)return;inp.dataset.mkCs='1';inp.dataset.mkCsList=inp.getAttribute('list');inp.removeAttribute('list');inp.setAttribute('autocomplete','off');
+  if(inp.dataset.mkCs)return;inp.dataset.mkCs='1';inp.dataset.mkCsList=findList(inp)||inp.getAttribute('list');inp.removeAttribute('list');inp.setAttribute('autocomplete','off');
  }
  document.addEventListener('focusin',e=>{const t=e.target;if(!(t&&t.tagName==='INPUT'))return;
-  if(t.matches&&t.matches(SEL))setup(t);
+  if(t.matches&&(t.matches(SEL)||findList(t)))setup(t);
   if(t.dataset&&t.dataset.mkCs){cur=t;paint()}else if(box&&cur!==t)hide()});
  document.addEventListener('input',e=>{const t=e.target;if(t&&t.dataset&&t.dataset.mkCs){cur=t;paint()}});
  document.addEventListener('click',e=>{const t=e.target;if(t&&t.dataset&&t.dataset.mkCs){cur=t;paint()}});
