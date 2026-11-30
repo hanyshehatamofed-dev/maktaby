@@ -629,3 +629,63 @@
   return oc.apply(this,arguments)}}catch(e){}
  window.mkAppealEnsurePresets=ensure;
 })();
+
+/* ===== WhatsApp session reminders, manual send (added Nov 30) ===== */
+;(function(){
+ const X=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const nz=s=>String(s||'').toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/\s+/g,' ').trim();
+ const pad=n=>String(n).padStart(2,'0');
+ const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+ const defDay=()=>{if(window.__mkTmrDay)return window.__mkTmrDay;const d=new Date();d.setDate(d.getDate()+1);return ymd(d)};
+ const phone=v=>{
+  let d=String(v||'').replace(/[٠-٩]/g,c=>'٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[^0-9]/g,'');
+  if(!d)return '';if(d.startsWith('00'))d=d.slice(2);else if(/^01[0-9]{9}$/.test(d))d='20'+d.slice(1);
+  return /^[0-9]{10,15}$/.test(d)?d:'';
+ };
+ const dayName=s=>{try{const p=s.split('-').map(Number);return new Date(p[0],p[1]-1,p[2],12).toLocaleDateString('ar-EG-u-nu-latn',{weekday:'long'})}catch(e){return ''}};
+ function sessionsOn(day){try{return (db.cases||[]).filter(c=>c&&!c.archived&&String(c.date||'').slice(0,10)===day)}catch(e){return []}}
+ function clientPhone(name){
+  const k=nz(name);if(!k)return '';
+  const hits=(db.clients||[]).filter(c=>nz(c.name)===k);
+  if(hits.length!==1)return '';          // ambiguous or none: never guess a number
+  return phone(hits[0].phone)||phone(hits[0].phone2);
+ }
+ function clientMsg(c,day){
+  return 'السيد/ة '+String(c.client||'').trim()+'،\nنذكّركم بأن جلسة دعواكم'+(c.number?' رقم '+c.number:'')+(c.court?' أمام '+c.court:'')+(c.circuit?' ('+c.circuit+')':'')+' يوم '+dayName(day)+' الموافق '+day+'.\nمكتب هاني شحاتة للمحاماة';
+ }
+ function digest(list,day){
+  const rows=list.slice(0,40).map((c,i)=>(i+1)+') '+String(c.client||'—').trim()+' | '+(c.number?'دعوى '+c.number+' | ':'')+(c.court||'—')+(c.circuit?' | '+c.circuit:'')+(c.action?' | المطلوب: '+String(c.action).replace(/\s+/g,' ').slice(0,100):''));
+  return 'جلسات يوم '+dayName(day)+' '+day+' ('+list.length+'):\n\n'+rows.join('\n')+(list.length>40?'\n... و'+(list.length-40)+' أخرى':'');
+ }
+ const open=url=>window.open(url,'_blank','noopener');
+ function panel(){
+  let day=defDay();
+  let m=document.getElementById('mkRemModal');if(m)m.remove();
+  m=document.createElement('div');m.id='mkRemModal';m.setAttribute('dir','rtl');
+  m.style.cssText='position:fixed;inset:0;z-index:2147482000;background:#0007;display:flex;align-items:center;justify-content:center;padding:12px';
+  const box=document.createElement('div');box.style.cssText='background:#fff;color:#172536;border-radius:14px;max-width:640px;width:100%;max-height:88vh;overflow:auto;padding:14px 16px;box-shadow:0 10px 40px #0006';
+  m.appendChild(box);document.body.appendChild(m);
+  m.addEventListener('mousedown',e=>{if(e.target===m)m.remove()});
+  function draw(){
+   const list=sessionsOn(day);
+   box.innerHTML='<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="flex:1;font-size:16px">📲 تذكيرات الجلسات على واتساب</b><button type="button" class="btn light" data-x>إغلاق</button></div>'+
+    '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><label>التاريخ <input type="date" data-d value="'+X(day)+'" style="padding:5px;border:1px solid #cfd6df;border-radius:8px"></label><span style="color:#667;font-size:12px">'+X(dayName(day))+' · '+list.length+' جلسة</span>'+(list.length?'<button type="button" class="btn goldbtn" data-dg>إرسال ملخص اليوم (لك أو للمحامين)</button>':'')+'</div>'+
+    '<div style="font-size:12px;color:#667;margin-bottom:6px">كل زر يفتح واتساب بالرسالة جاهزة وتضغط إرسال بنفسك. لا يُرسل شيء تلقائيا. رسالة الموكل لا تحتوي على أتعاب ولا ملاحظات داخلية.</div>'+
+    (list.length?list.map((c,i)=>{const p=clientPhone(c.client);return '<div style="padding:8px 0;border-top:1px solid #e6eaf0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:200px"><b>'+X(c.client||'—')+'</b><div style="font-size:12px;color:#667">'+X(c.number||'')+' · '+X(c.court||'')+(c.circuit?' · '+X(c.circuit):'')+'</div></div>'+(p?'<button type="button" class="btn light" data-c="'+i+'">إرسال للموكل</button>':'<span style="font-size:12px;color:#a66">لا يوجد رقم مسجل لهذا الموكل (أو الاسم مكرر)</span>')+'</div>'}).join(''):'<div style="padding:12px;color:#778">لا توجد جلسات في هذا اليوم.</div>');
+   box.querySelector('[data-x]').onclick=()=>m.remove();
+   box.querySelector('[data-d]').onchange=e=>{if(/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)){day=e.target.value;draw()}};
+   const dg=box.querySelector('[data-dg]');if(dg)dg.onclick=()=>open('https://wa.me/?text='+encodeURIComponent(digest(list,day)));
+   box.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{const c=list[+b.dataset.c];const p=clientPhone(c.client);if(p)open('https://wa.me/'+p+'?text='+encodeURIComponent(clientMsg(c,day)))});
+  }
+  draw();
+ }
+ function inject(){
+  const b=document.getElementById('mkTmr');if(!b||b.querySelector('[data-rem]'))return;
+  const h=b.firstElementChild;if(!h)return;
+  const btn=document.createElement('button');btn.type='button';btn.className='btn goldbtn';btn.dataset.rem='1';btn.textContent='📲 إرسال تذكير واتساب';btn.onclick=panel;
+  h.insertBefore(btn,h.children[1]||null);
+ }
+ try{let q=null;new MutationObserver(()=>{if(q)return;q=setTimeout(()=>{q=null;try{inject()}catch(e){}},200)}).observe(document.body,{childList:true,subtree:true})}catch(_){}
+ window.mkRemPanel=panel;window.mkRemClientMsg=clientMsg;window.mkRemDigest=digest;
+ try{inject()}catch(e){}
+})();
