@@ -689,3 +689,36 @@
  window.mkRemPanel=panel;window.mkRemClientMsg=clientMsg;window.mkRemDigest=digest;
  try{inject()}catch(e){}
 })();
+
+/* ===== Instant save for non-financial changes: tasks, sessions, announcements (added Nov 30) ===== */
+;(function(){
+ if(typeof save!=='function'||typeof saveOperationalStateV10!=='function'||typeof loadCloudState!=='function')return;
+ // Keys the operational save already sends (see sharedPayload/employeePayload). Anything else counts as financial/other.
+ const OPK=['tasks','taskArchive','achievements','cases','announcements','announcementArchive','caseArchive','enumerations','meta','powerOfAttorneys','poaArchive','appealRules','appealCalculations','legalHolidays','clientArchive'];
+ const fp=()=>{const o={};for(const k of Object.keys(db))if(OPK.indexOf(k)<0)o[k]=db[k];try{return JSON.stringify(o)}catch(e){return null}};
+ let base=null,chain=Promise.resolve();
+ const orig=save;
+ const fail=e=>{try{setCloudStatus('تعذر المزامنة: '+(e.message||e))}catch(_){}console.error(e);alert('تم الحفظ محليًا، لكن تعذرت المزامنة مع الإنترنت: '+(e.message||e))};
+ save=function(){
+  const self=this,args=arguments;
+  const f=(base!==null&&currentUser&&typeof canManageOffice==='function'&&canManageOffice())?fp():null;
+  if(f===null||f!==base){
+   // Financial or unknown change, or no baseline yet: the normal full save, same as before.
+   const g=fp();
+   const p=chain.then(()=>orig.apply(self,args));chain=p.catch(()=>{});
+   return p.then(r=>{if(g!==null)base=g;return r});
+  }
+  // Only operational data changed: show it now, sync in the background (same atomic RPC, no financial read).
+  try{localStorage.setItem(STORAGE_KEY,JSON.stringify(db))}catch(_){}
+  try{render()}catch(e){console.error(e)}
+  try{setCloudStatus('جارٍ المزامنة...')}catch(_){}
+  chain=chain.then(async()=>{
+   try{await saveOperationalStateV10();try{setCloudStatus('تم الحفظ والمزامنة')}catch(_){}}
+   catch(e){fail(e)}
+  });
+  return Promise.resolve();
+ };
+ const origLoad=loadCloudState;
+ loadCloudState=async function(){const r=await origLoad.apply(this,arguments);try{const g=fp();if(g!==null)base=g}catch(_){}return r};
+ window.mkFastSave={fp:()=>fp(),base:()=>base,orig};
+})();
