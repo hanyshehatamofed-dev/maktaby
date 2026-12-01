@@ -1015,3 +1015,50 @@
  window.mkAppealCaseModal=openModal;window.mkAppealRemindCheck=remindCheck;window.mkAppealMarkFiled=markFiled;
  try{setTimeout(()=>remindCheck(false),4000)}catch(e){}
 })();
+
+/* ===== Stability: clear banner + retry on cloud-load failure; pause cloud sync until a load succeeds (added Dec 1) ===== */
+;(function(){
+ function banner(){
+  let b=document.getElementById('mkCloudFailBar');
+  if(!b){
+   b=document.createElement('div');b.id='mkCloudFailBar';b.setAttribute('dir','rtl');
+   b.style.cssText='position:fixed;left:12px;right:12px;bottom:12px;z-index:2147481900;background:#7a1f1f;color:#fff;border-radius:12px;padding:10px 14px;display:none;align-items:center;gap:10px;box-shadow:0 8px 30px #0006;font-size:14px';
+   b.innerHTML='<span style="flex:1" data-msg></span><button type="button" data-retry style="background:#fff;color:#7a1f1f;border:0;border-radius:8px;padding:7px 14px;font-weight:700;cursor:pointer">إعادة المحاولة</button><button type="button" data-hide style="background:transparent;color:#fff;border:1px solid #fff5;border-radius:8px;padding:7px 10px;cursor:pointer">إخفاء</button>';
+   document.body.appendChild(b);
+   b.querySelector('[data-retry]').addEventListener('click',async()=>{
+    const btn=b.querySelector('[data-retry]');btn.disabled=true;btn.textContent='جارٍ التحميل...';
+    try{await window.loadCloudState();}catch(e){}
+    btn.disabled=false;btn.textContent='إعادة المحاولة';
+    if(window.__mkCloudLoadFailed){try{alert('ما زال التحميل يفشل: '+(window.__mkCloudLoadError||''));}catch(_){}}
+   });
+   b.querySelector('[data-hide]').addEventListener('click',()=>{b.style.display='none'});
+  }
+  return b;
+ }
+ function showFail(msg){const b=banner();b.querySelector('[data-msg]').textContent='تعذر تحميل بيانات السحابة'+(msg?': '+msg:'')+' — المعروض آخر بيانات محفوظة على هذا الجهاز، والمزامنة متوقفة حتى ينجح التحميل.';b.style.display='flex';}
+ function hideFail(){const b=document.getElementById('mkCloudFailBar');if(b)b.style.display='none';}
+ try{
+  const orig=window.loadCloudState;
+  if(typeof orig==='function'&&!orig.__mkStab){
+   const w=async function(){
+    try{const r=await orig.apply(this,arguments);window.__mkCloudLoadFailed=false;window.__mkCloudLoadError='';hideFail();return r;}
+    catch(e){window.__mkCloudLoadFailed=true;window.__mkCloudLoadError=(e&&e.message)||String(e);try{showFail(window.__mkCloudLoadError)}catch(_){ }throw e;}
+   };
+   w.__mkStab=1;window.loadCloudState=w;
+  }
+ }catch(e){}
+ /* Pause the cloud write after a failed load: local edits keep working and save
+    locally, but the cloud sync stops with a clear reason instead of risking a
+    stale snapshot overwriting newer cloud data. */
+ try{
+  const osc=window.saveCloudState;
+  if(typeof osc==='function'&&!osc.__mkStab){
+   const w=async function(){
+    if(window.__mkCloudLoadFailed)throw new Error('المزامنة متوقفة لأن آخر تحميل من السحابة فشل. اضغط «إعادة المحاولة» في الشريط الأحمر ثم احفظ من جديد.');
+    return osc.apply(this,arguments);
+   };
+   w.__mkStab=1;window.saveCloudState=w;
+  }
+ }catch(e){}
+ window.mkCloudFailShow=showFail;window.mkCloudFailHide=hideFail;
+})();
