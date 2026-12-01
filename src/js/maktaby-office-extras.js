@@ -751,3 +751,50 @@
  const prior=render;render=function(){const r=prior.apply(this,arguments);try{tabify()}catch(e){console.warn('mk accounts tabs',e)}return r};
  window.mkAccTabify=tabify;
 })();
+
+/* ===== Activity log: paging + filters (added Dec 1) ===== */
+;(function(){
+ const PAGE=50;
+ function css(){if(document.getElementById('mkAuditCss'))return;const s=document.createElement('style');s.id='mkAuditCss';
+  s.textContent='#mkAuditBar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}#mkAuditBar input,#mkAuditBar select{padding:9px 10px;border:1px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:14px;background:#fff;color:#172536;min-width:150px}#mkAuditBar input{flex:1 1 220px}#mkAuditBar .mkAuditCount{color:#64748b;font-size:13px}#mkAuditBar button{padding:9px 16px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-family:inherit;font-size:14px}#mkAuditBar button.mkAuditMore{background:#0f2743;color:#fff;border-color:#0f2743}';
+  document.head.appendChild(s)}
+ function build(table){
+  const tb=table.querySelector('tbody');if(!tb)return;const rows=[...tb.rows];if(!rows.length)return;
+  const wrap=table.parentElement;if(!wrap||!wrap.parentElement)return;
+  const cell=(r,i)=>(r.cells[i]?r.cells[i].textContent:'').trim();
+  const acts=[...new Set(rows.map(r=>cell(r,2)).filter(Boolean))];
+  const secs=[...new Set(rows.map(r=>cell(r,3)).filter(Boolean))];
+  const SEC={'clients':'العملاء','cases':'القضايا','tasks':'المهام','expenses':'المصروفات','cloud_expenses':'المصروفات','wallet_transactions':'حركات العهد','transactions':'الحركات المالية','announcements':'الإعلانات','announcement_received':'الإعلانات','powers':'التوكيلات','poa':'التوكيلات','employees':'الموظفون','enumerations':'أرقام الحصر','payroll':'الرواتب','agreements':'الاتفاقات','incomes':'الوارد','fees':'الأتعاب','bonus_request':'البونص','staff':'الموظفون','office':'المكتب'};
+  const lab=v=>SEC[v]||v;
+  const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const bar=document.createElement('div');bar.id='mkAuditBar';
+  bar.innerHTML='<input type="search" id="mkAuditQ" placeholder="ابحث في السجل: اسم، رقم، تفاصيل"><select id="mkAuditAct"><option value="">كل الإجراءات</option>'+acts.map(a=>'<option value="'+esc(a)+'">'+esc(a)+'</option>').join('')+'</select><select id="mkAuditSec"><option value="">كل الأقسام</option>'+secs.map(a=>'<option value="'+esc(a)+'">'+esc(lab(a))+'</option>').join('')+'</select><span class="mkAuditCount" id="mkAuditCount"></span><button type="button" class="mkAuditMore" id="mkAuditMore">عرض المزيد</button>';
+  wrap.parentElement.insertBefore(bar,wrap);
+  const q=bar.querySelector('#mkAuditQ'),sa=bar.querySelector('#mkAuditAct'),ss=bar.querySelector('#mkAuditSec'),cnt=bar.querySelector('#mkAuditCount'),more=bar.querySelector('#mkAuditMore');
+  const st={shown:PAGE};
+  function apply(){
+   const t=(q.value||'').trim().toLowerCase(),a=sa.value,sec=ss.value;
+   let matched=0,shown=0;
+   for(const r of rows){
+    const ok=(!t||r.textContent.toLowerCase().indexOf(t)>=0)&&(!a||cell(r,2)===a)&&(!sec||cell(r,3)===sec);
+    if(!ok){r.style.display='none';continue}
+    matched++;
+    if(shown<st.shown){r.style.display='';shown++}else r.style.display='none';
+   }
+   cnt.textContent='عرض '+shown+' من '+matched;
+   more.style.display=shown<matched?'':'none';
+  }
+  bar.addEventListener('input',()=>{st.shown=PAGE;apply()});
+  bar.addEventListener('change',()=>{st.shown=PAGE;apply()});
+  more.addEventListener('click',()=>{st.shown+=PAGE;apply()});
+  apply();
+ }
+ function scan(){
+  const c=document.getElementById('auditContent');if(!c)return;
+  const t=c.querySelector('table');if(!t||t.dataset.mkPaged==='1')return;
+  t.dataset.mkPaged='1';css();build(t);
+ }
+ let tm=null;const kick=()=>{clearTimeout(tm);tm=setTimeout(scan,120)};
+ try{new MutationObserver(kick).observe(document.body,{childList:true,subtree:true})}catch(e){}
+ kick();
+})();
