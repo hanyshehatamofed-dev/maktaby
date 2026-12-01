@@ -1126,3 +1126,27 @@
  install();
  try{setInterval(install,2000)}catch(e){}
 })();
+
+/* ===== Stability: warn before closing the tab while a cloud save is running or pending (added Dec 1) ===== */
+;(function(){
+ let inflight=0;
+ function wrap(){
+  try{
+   const s=window.saveCloudState;
+   if(typeof s==='function'&&!s.__mkInflight){
+    const w=async function(){inflight++;try{return await s.apply(this,arguments);}finally{inflight=Math.max(0,inflight-1);}};
+    w.__mkInflight=1;
+    for(const k of Object.keys(s)){try{w[k]=s[k];}catch(e){}}
+    window.saveCloudState=w;
+   }
+  }catch(e){}
+ }
+ wrap();
+ try{setInterval(wrap,2000);}catch(e){}
+ window.addEventListener('beforeunload',function(e){
+  if(inflight>0||window.__maktabyStateSyncPending===true){
+   e.preventDefault();e.returnValue='';return '';
+  }
+ });
+ window.mkUnloadGuardState=function(){return {inflight:inflight,pending:window.__maktabyStateSyncPending===true};};
+})();
