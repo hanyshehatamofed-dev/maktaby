@@ -1070,3 +1070,59 @@
  }catch(e){}
  window.mkCloudFailShow=showFail;window.mkCloudFailHide=hideFail;window.mkCloudFailReset=reset;
 })();
+
+/* ===== Archive row dual-write (phase 1 of on-demand loading): every successful shared save also keeps a live copy of the archive sections in a separate state row id='archive'. No behavior change; prepares on-demand loading (added Dec 1) ===== */
+;(function(){
+ const KEYS=['caseArchive','taskArchive','announcementArchive','clientArchive','poaArchive'];
+ async function dualWrite(){
+  try{
+   if(typeof sb==='undefined'||typeof canManageOffice!=='function'||!canManageOffice())return;
+   if(typeof db==='undefined'||!db)return;
+   const data={};KEYS.forEach(k=>{data[k]=Array.isArray(db[k])?db[k]:[]});
+   const now=new Date().toISOString();
+   const r=await sb.from('office_shared_state').upsert({id:'archive',data,updated_at:now},{onConflict:'id'});
+   if(r&&r.error){window.__mkArchiveRowError=String(r.error.message||r.error);window.__mkArchiveRowOk=false;return}
+   window.__mkArchiveRowError='';window.__mkArchiveRowOk=true;
+  }catch(e){window.__mkArchiveRowError=(e&&e.message)||String(e);window.__mkArchiveRowOk=false}
+ }
+ try{
+  const oc=window.callAtomicStateSave;
+  if(typeof oc==='function'&&!oc.__mkDual){
+   const w=async function(){const r=await oc.apply(this,arguments);try{if(arguments[0]&&arguments[0].shared)dualWrite()}catch(e){}return r};
+   w.__mkDual=1;window.callAtomicStateSave=w;
+  }
+ }catch(e){}
+ window.mkArchiveDualWrite=dualWrite;
+})();
+
+/* ===== Stability guard: keep the load-failure and sync-pause wrappers installed (added Dec 1) ===== */
+;(function(){
+ function install(){
+  try{
+   const l=window.loadCloudState;
+   if(typeof l==='function'&&!l.__mkStab){
+    const w=async function(){
+     try{const r=await l.apply(this,arguments);window.__mkCloudFailCount=0;window.__mkCloudLoadFailed=false;window.__mkCloudLoadError='';try{window.mkCloudFailHide&&window.mkCloudFailHide()}catch(_){}return r;}
+     catch(e){
+      const n=(window.__mkCloudFailCount||0)+1;window.__mkCloudFailCount=n;window.__mkCloudLoadError=(e&&e.message)||String(e);
+      if(n>=3){window.__mkCloudLoadFailed=true;try{window.mkCloudFailShow&&window.mkCloudFailShow(window.__mkCloudLoadError)}catch(_){}}
+      throw e;
+     }
+    };
+    w.__mkStab=1;window.loadCloudState=w;
+   }
+  }catch(e){}
+  try{
+   const s=window.saveCloudState;
+   if(typeof s==='function'&&!s.__mkStab){
+    const w=async function(){
+     if(window.__mkCloudLoadFailed)throw new Error('المزامنة متوقفة لأن آخر تحميل من السحابة فشل. اضغط «إعادة المحاولة» في الشريط الأحمر ثم احفظ من جديد.');
+     return s.apply(this,arguments);
+    };
+    w.__mkStab=1;window.saveCloudState=w;
+   }
+  }catch(e){}
+ }
+ install();
+ try{setInterval(install,2000)}catch(e){}
+})();
