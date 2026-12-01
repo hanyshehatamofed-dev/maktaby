@@ -1126,3 +1126,29 @@
  install();
  try{setInterval(install,2000)}catch(e){}
 })();
+
+/* ===== Admin-only: export a full local backup file now (added Dec 1) ===== */
+;(function(){
+ function isAdm(){try{return typeof currentUser!=='undefined'&&currentUser&&currentUser.role==='admin';}catch(e){return false;}}
+ function stamp(){const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes());}
+ function doExport(){
+  if(!isAdm()){alert('تصدير النسخة الاحتياطية متاح للمدير فقط.');return;}
+  try{
+   const payload={app:'maktaby',exportedAt:new Date().toISOString(),by:(currentUser&&currentUser.name)||'',data:db};
+   const blob=new Blob([JSON.stringify(payload)],{type:'application/json'});
+   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='maktaby-backup-'+stamp()+'.json';
+   document.body.appendChild(a);a.click();
+   setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1500);
+   alert('تم تنزيل النسخة الاحتياطية على جهازك. احفظها في مكان آمن — تحتوي بيانات الموكلين والمالية.');
+  }catch(e){alert('تعذر إنشاء النسخة الاحتياطية: '+(e.message||e));}
+ }
+ function mount(){
+  const nav=document.getElementById('nav');if(!nav)return;
+  let b=nav.querySelector('[data-mkbackup]');
+  if(isAdm()){
+   if(!b){b=document.createElement('button');b.type='button';b.dataset.mkbackup='1';b.textContent='نسخة احتياطية الآن';b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();doExport();});nav.appendChild(b);}
+  }else if(b){b.remove();}
+ }
+ try{mount();setInterval(mount,2000);}catch(e){}
+ window.mkExportBackup=doExport;
+})();
