@@ -890,3 +890,128 @@
  try{new MutationObserver(kick).observe(document.body,{childList:true,subtree:true})}catch(e){}
  kick();
 })();
+
+/* ===== Appeal deadline at case end: archive-row button, editable form, daily reminder until filing is recorded (added Dec 1) ===== */
+;(function(){
+ const X=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const pad=n=>String(n).padStart(2,'0');
+ const fmtD=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+ const todayS=()=>fmtD(new Date());
+ const parseD=s=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s||''));if(!m)return null;const d=new Date(+m[1],+m[2]-1,+m[3],12);return d.getFullYear()===+m[1]&&d.getMonth()===+m[2]-1&&d.getDate()===+m[3]?d:null;};
+ const addDaysS=(s,n)=>{const d=parseD(s);if(!d)return null;d.setDate(d.getDate()+n);return fmtD(d)};
+ const left=x=>{const d=parseD(x&&x.dueDate);if(!d)return 99999;const t=new Date();t.setHours(12,0,0,0);return Math.round((d-t)/86400000)};
+ const lead=x=>{const n=Number(x&&x.remindBeforeDays);return n>0?n:10};
+ function calcs(){try{return (typeof db!=='undefined'&&db&&Array.isArray(db.appealCalculations))?db.appealCalculations:[]}catch(e){return []}}
+ function archCase(i){try{return (db.caseArchive||[])[i]||null}catch(e){return null}}
+ function forCase(c){if(!c)return [];const id=String(c.caseId||c.id||'');return calcs().filter(x=>(id&&String(x.caseId||'')===id)||(String(x.client||'').trim()===String(c.client||'').trim()&&String(x.caseNumber||'').trim()===String(c.number||'').trim()))}
+ function suggestDays(type){const t=calcs().find(x=>x.appealType===type&&Number(x.baseDays)>0);return t?Number(t.baseDays):''}
+ function suggestLead(){const t=calcs().find(x=>Number(x.remindBeforeDays)>0);return t?Number(t.remindBeforeDays):10}
+ async function persist(){try{if(typeof save==='function')await save();else localStorage.setItem(STORAGE_KEY,JSON.stringify(db));}catch(e){console.warn('mk appeal save',e)}}
+ function statusLine(x){if(x.filed)return 'تم رفع الطعن'+(x.filedDate?' في '+x.filedDate:'');const l=left(x);if(l===99999)return x.status||'';if(l<0)return 'متأخر '+Math.abs(l)+' يوم عن آخر يوم تقديري';if(l===0)return 'آخر يوم تقديري هو اليوم';return 'متبقٍ '+l+' يوم';}
+ function calcRow(x){
+  return '<div style="padding:8px 0;border-top:1px solid #e6eaf0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:210px"><b>'+X(x.appealType||'طعن')+'</b> — آخر يوم تقديري: <b>'+X(x.dueDate||'—')+'</b><div style="font-size:12px;color:#667">بدء الميعاد: '+X(x.startEvent||'—')+' ('+X(x.startDate||'—')+') · '+Number(x.baseDays||0)+' يوم · التنبيه قبله بـ '+lead(x)+' يوم</div><div style="font-size:12px;color:'+(x.filed?'#27632a':'#a66')+'">'+X(statusLine(x))+'</div></div>'+(x.filed?'':'<button type="button" class="btn light" data-file="'+X(x.id)+'">✔ تسجيل رفع الطعن</button>')+'</div>';
+ }
+ async function markFiled(id){
+  const x=calcs().find(y=>y.id===id);if(!x)return;
+  const d=prompt('تاريخ رفع الطعن فعليًا (YYYY-MM-DD):',todayS());if(d===null)return;
+  if(!parseD(d))return alert('صيغة التاريخ غير صحيحة.');
+  x.filed=true;x.filedDate=d;x.status='تم رفع الطعن في '+d;x.filedBy=(typeof currentUser!=='undefined'&&currentUser&&currentUser.name)||'';
+  try{const cs=[...(db.cases||[]),...(db.caseArchive||[])];const cid=String(x.caseId||'');const c=cs.find(y=>(cid&&String(y.caseId||y.id||'')===cid)||(String(y.client||'').trim()===String(x.client||'').trim()&&String(y.number||'').trim()===String(x.caseNumber||'').trim()));if(c&&Array.isArray(c.appealDeadlines)){const r=c.appealDeadlines.find(y=>y.id===x.id);if(r){r.filed=true;r.filedDate=d;r.status=x.status;}}}catch(e){}
+  await persist();
+  (window.__mkaRfs||[]).forEach(f=>{try{f()}catch(e){}});
+ }
+ function openModal(archiveIdx){
+  const c=archCase(archiveIdx);if(!c)return alert('لم يتم العثور على القضية في الأرشيف.');
+  let m=document.getElementById('mkAppealCaseModal');if(m)m.remove();
+  m=document.createElement('div');m.id='mkAppealCaseModal';m.setAttribute('dir','rtl');
+  m.style.cssText='position:fixed;inset:0;z-index:2147482000;background:#0007;display:flex;align-items:center;justify-content:center;padding:12px';
+  const box=document.createElement('div');box.style.cssText='background:#fff;color:#172536;border-radius:14px;max-width:560px;width:100%;max-height:88vh;overflow:auto;padding:14px 16px;box-shadow:0 10px 40px #0006';
+  m.appendChild(box);document.body.appendChild(m);
+  m.addEventListener('mousedown',e=>{if(e.target===m)m.remove()});
+  function due(){const st=box.querySelector('[data-f=start]').value,n=Number(box.querySelector('[data-f=days]').value);return (parseD(st)&&Number.isInteger(n)&&n>0)?addDaysS(st,n):''}
+  function paintDue(){const d=due();box.querySelector('[data-due]').textContent=d?('آخر يوم تقديري للطعن: '+d+' (يوم الواقعة لا يدخل في المدة)'):'أدخل تاريخ البدء وعدد الأيام ليظهر آخر يوم تقديري'}
+  function draw(){
+   const mine=forCase(c);
+   box.innerHTML='<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="flex:1;font-size:16px">⚖️ حساب مواعيد الطعن</b><button type="button" class="btn light" data-x>إغلاق</button></div>'+
+   '<div style="font-size:13px;color:#445;margin-bottom:8px">القضية: <b>'+X(c.client||'—')+'</b>'+(c.number?' — دعوى رقم '+X(c.number):'')+(c.court?' — '+X(c.court):'')+(c.judgmentSessionDate?'<br>جلسة الحكم: '+X(c.judgmentSessionDate):'')+'</div>'+
+   '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">'+
+   '<label style="font-size:13px">نوع الطعن<select data-f=type style="width:100%;padding:7px;border:1px solid #cfd6df;border-radius:8px"><option value="">اختر</option><option>استئناف</option><option>نقض</option></select></label>'+
+   '<label style="font-size:13px">واقعة بدء الميعاد<select data-f=event style="width:100%;padding:7px;border:1px solid #cfd6df;border-radius:8px"><option>من تاريخ صدور الحكم</option><option>من تاريخ إعلان الحكم</option><option>واقعة أخرى يحددها المحامي</option></select></label>'+
+   '<label style="font-size:13px">تاريخ بدء الميعاد<input type="date" data-f=start value="'+X(c.judgmentSessionDate||'')+'" style="width:100%;padding:7px;border:1px solid #cfd6df;border-radius:8px"></label>'+
+   '<label style="font-size:13px">عدد أيام الميعاد<input type="number" min="1" max="1000" data-f=days placeholder="يكتبه المحامي" style="width:100%;padding:7px;border:1px solid #cfd6df;border-radius:8px"></label>'+
+   '<label style="font-size:13px">التنبيه قبل الميعاد بـ (أيام)<input type="number" min="1" max="60" data-f=lead value="'+suggestLead()+'" style="width:100%;padding:7px;border:1px solid #cfd6df;border-radius:8px"></label>'+
+   '</div>'+
+   '<div data-due class="notice" style="margin-top:8px"></div>'+
+   '<div class="actions" style="margin-top:10px"><button type="button" class="btn goldbtn" data-save>احسب واحفظ على ملف القضية</button></div>'+
+   '<div style="font-size:12px;color:#667;margin-top:8px">لا يفترض النظام مدة قانونية من تلقاء نفسه؛ عدد الأيام وواقعة البدء يحددهما المحامي في هذا النموذج ويمكن تعديلهما كل مرة. بعد الحفظ يبدأ تنبيه يومي قبل الميعاد بالمدة المحددة ويستمر حتى تسجيل رفع الطعن.</div>'+
+   '<h3 style="margin:14px 0 4px;font-size:14px">المواعيد المحفوظة لهذه القضية</h3><div data-list>'+(mine.length?mine.map(calcRow).join(''):'<div style="padding:8px;color:#778;font-size:13px">لا توجد مواعيد طعن محفوظة لهذه القضية بعد.</div>')+'</div>';
+   box.querySelector('[data-x]').onclick=()=>m.remove();
+   box.querySelectorAll('[data-f]').forEach(el=>el.addEventListener('input',paintDue));
+   box.querySelector('[data-f=type]').addEventListener('change',()=>{const s=suggestDays(box.querySelector('[data-f=type]').value);if(s!==''&&!box.querySelector('[data-f=days]').value)box.querySelector('[data-f=days]').value=s;paintDue()});
+   box.querySelector('[data-save]').onclick=async()=>{
+    const type=box.querySelector('[data-f=type]').value;
+    const event=box.querySelector('[data-f=event]').value;
+    const start=box.querySelector('[data-f=start]').value;
+    const days=Number(box.querySelector('[data-f=days]').value);
+    const ld=Number(box.querySelector('[data-f=lead]').value)||10;
+    if(!type)return alert('اختر نوع الطعن (استئناف / نقض).');
+    if(!parseD(start))return alert('أدخل تاريخ بدء الميعاد الصحيح.');
+    if(!Number.isInteger(days)||days<1||days>1000)return alert('أدخل عدد أيام الميعاد (رقم صحيح من 1 إلى 1000).');
+    const dueDate=addDaysS(start,days);
+    const item={id:'ac-'+Date.now(),client:c.client||'',caseNumber:c.number||'',court:c.court||'',caseId:String(c.caseId||c.id||''),judgmentDate:c.judgmentSessionDate||'',judgmentText:c.judgmentText||'',appealType:type,startEvent:event,startDate:start,baseDays:days,distanceDays:0,remindBeforeDays:ld,dueDate,filed:false,filedDate:'',calculatedAt:new Date().toISOString(),calculatedBy:(typeof currentUser!=='undefined'&&currentUser&&currentUser.name)||'',status:'تقديري — ينتظر مراجعة واعتماد المحامي'};
+    try{if(!Array.isArray(db.appealCalculations))db.appealCalculations=[];db.appealCalculations.unshift(item);c.appealDeadlines=Array.isArray(c.appealDeadlines)?c.appealDeadlines:[];c.appealDeadlines.unshift({...item});}catch(e){}
+    await persist();
+    alert('تم حفظ الميعاد على ملف القضية.\nآخر يوم تقديري للطعن: '+dueDate+'\nيبدأ التنبيه اليومي قبل الميعاد بـ '+ld+' يوم ويستمر حتى تسجيل رفع الطعن.');
+    draw();
+   };
+   box.querySelectorAll('[data-file]').forEach(b=>b.onclick=()=>markFiled(b.dataset.file));
+   const rf=()=>{if(document.body.contains(m))draw()};
+   if(!window.__mkaRfs)window.__mkaRfs=[];window.__mkaRfs.push(rf);
+   paintDue();
+  }
+  draw();
+ }
+ /* daily reminder: starts <lead> days before the deadline (default 10), repeats every day until the filing is recorded */
+ const DAYKEY='mk_appeal_remind_v1';
+ function dueList(){return calcs().filter(x=>!x.filed&&parseD(x.dueDate)&&left(x)<=lead(x))}
+ function remindCheck(force){
+  const list=dueList();if(!list.length)return;
+  const t=todayS();let seen={};try{seen=JSON.parse(localStorage.getItem(DAYKEY)||'{}')}catch(e){}
+  const fresh=list.filter(x=>seen[x.id]!==t);
+  if(!force&&!fresh.length)return;
+  const show=force?list:fresh;
+  show.forEach(x=>seen[x.id]=t);try{localStorage.setItem(DAYKEY,JSON.stringify(seen))}catch(e){}
+  let m=document.getElementById('mkAppealRemindModal');if(m)m.remove();
+  m=document.createElement('div');m.id='mkAppealRemindModal';m.setAttribute('dir','rtl');
+  m.style.cssText='position:fixed;inset:0;z-index:2147482001;background:#0007;display:flex;align-items:center;justify-content:center;padding:12px';
+  const box=document.createElement('div');box.style.cssText='background:#fff;color:#172536;border-radius:14px;max-width:560px;width:100%;max-height:85vh;overflow:auto;padding:14px 16px;box-shadow:0 10px 40px #0006';
+  m.appendChild(box);document.body.appendChild(m);
+  m.addEventListener('mousedown',e=>{if(e.target===m)m.remove()});
+  box.innerHTML='<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="flex:1;font-size:16px">⏳ تنبيه مواعيد الطعن</b><button type="button" class="btn light" data-x>إغلاق تنبيه اليوم</button></div>'+
+   '<div style="font-size:12px;color:#667;margin-bottom:6px">يظهر هذا التنبيه يوميًا حتى يتم تسجيل رفع الطعن لكل ميعاد.</div>'+
+   show.map(x=>'<div style="padding:8px 0;border-top:1px solid #e6eaf0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:210px"><b>'+X(x.client||'—')+'</b> — دعوى '+X(x.caseNumber||'—')+' — '+X(x.appealType||'طعن')+'<div style="font-size:12px;color:#a66">آخر يوم تقديري: <b>'+X(x.dueDate)+'</b> · '+X(statusLine(x))+'</div></div><button type="button" class="btn goldbtn" data-file="'+X(x.id)+'">✔ تسجيل رفع الطعن</button></div>').join('');
+  box.querySelector('[data-x]').onclick=()=>m.remove();
+  box.querySelectorAll('[data-file]').forEach(b=>b.onclick=async()=>{await markFiled(b.dataset.file);if(document.body.contains(m))m.remove()});
+ }
+ /* inject a "مواعيد الطعن" button into each finished-case row on the archive page */
+ function injectButtons(){
+  try{
+   if(typeof page==='undefined'||page!=='archive')return;
+   const hs=[...document.querySelectorAll('#app h3')].find(h=>h.textContent.indexOf('القضايا والجلسات المنتهية')>=0);
+   if(!hs)return;const sec=hs.closest('section');if(!sec)return;
+   sec.querySelectorAll('tbody tr').forEach(tr=>{
+    if(tr.dataset.mkaBtn)return;tr.dataset.mkaBtn='1';
+    const tl=tr.querySelector('button[onclick*="openCaseTimeline109"]');if(!tl)return;
+    const mm=/openCaseTimeline109\((\d+)/.exec(tl.getAttribute('onclick')||'');if(!mm)return;
+    const b=document.createElement('button');b.type='button';b.className='btn goldbtn';b.textContent='⚖️ مواعيد الطعن';
+    b.addEventListener('click',()=>openModal(+mm[1]));
+    tl.parentNode.insertBefore(b,tl);
+   });
+  }catch(e){}
+ }
+ try{const prior=render;render=function(){const r=prior.apply(this,arguments);try{injectButtons()}catch(e){}try{remindCheck(false)}catch(e){}return r}}catch(e){}
+ /* offer the calculation right after a case is ended */
+ try{const oa=window.archiveCase;if(typeof oa==='function'&&!oa.__mka){const w=function(){const before=(db.caseArchive||[]).length;const r=oa.apply(this,arguments);try{if((db.caseArchive||[]).length>before){const idx=db.caseArchive.length-1;setTimeout(()=>{try{if(confirm('هل تريد حساب مواعيد الطعن (استئناف / نقض) لهذه القضية الآن؟'))openModal(idx)}catch(e){}},60)}}catch(e){}return r};w.__mka=1;window.archiveCase=w}}catch(e){}
+ window.mkAppealCaseModal=openModal;window.mkAppealRemindCheck=remindCheck;window.mkAppealMarkFiled=markFiled;
+ try{setTimeout(()=>remindCheck(false),4000)}catch(e){}
+})();
