@@ -576,12 +576,17 @@
   const id=inp.dataset.mkCsList||inp.getAttribute('list');inp.dataset.mkCsList=id;
   const dl=document.getElementById(id);const names=dl?[...dl.options].map(o=>o.value):[];
   c=names.filter(Boolean).map(name=>({name,n:norm(name)}));cache.set(inp,c);return c}
- function place(inp){const r=inp.getBoundingClientRect();const b=ensureBox();b.style.left=Math.max(4,r.left)+'px';b.style.top=(r.bottom+2)+'px';b.style.width=Math.max(220,r.width)+'px';
-  if(r.bottom+330>window.innerHeight&&r.top>330){b.style.top=Math.max(4,r.top-2-Math.min(320,b.scrollHeight))+'px'}}
+ function place(inp){const r=inp.getBoundingClientRect();const b=ensureBox();const vv=window.visualViewport;
+  const vh=vv?vv.height:window.innerHeight,vt=vv?vv.offsetTop:0;
+  const below=vt+vh-r.bottom-8,above=r.top-vt-8;
+  b.style.left=Math.max(4,r.left)+'px';b.style.width=Math.max(220,r.width)+'px';
+  // Always fit in the visible area (also with the phone keyboard open): below the field if there is room, otherwise above.
+  if(below>=180||below>=above){b.style.maxHeight=Math.max(120,Math.min(320,below))+'px';b.style.top=(r.bottom+2)+'px'}
+  else{const h=Math.max(120,Math.min(320,above));b.style.maxHeight=h+'px';b.style.top=Math.max(4,r.top-2-Math.min(h,b.scrollHeight))+'px'}}
  function hide(){if(box)box.style.display='none';hi=-1}
  function pick(name){if(!cur)return;skip=Date.now()+500;cur.value=name;cur.dispatchEvent(new Event('input',{bubbles:true}));cur.dispatchEvent(new Event('change',{bubbles:true}));hide();try{cur.setCustomValidity('')}catch(e){}}
  function paint(){
-  if(Date.now()<skip)return;const inp=cur;if(!inp)return;const b=ensureBox();const res=search(browse?'':inp.value,itemsFor(inp),browse?40:8);
+  if(Date.now()<skip)return;const inp=cur;if(!inp)return;const b=ensureBox();const its=itemsFor(inp),cv=String(inp.value||'').trim();const whole=!cv||its.some(x=>x.name===cv);const res=search(whole?'':inp.value,its,whole?80:12);
   b.textContent='';hi=-1;
   if(!res.length){const d=document.createElement('div');d.textContent='لا يوجد موكل مسجل بهذا الاسم. جرّب جزءًا آخر من الاسم، أو سجّل الموكل أولًا.';const s=d.style;s.padding='10px 12px';s.color='#64748b';s.fontSize='13px';b.appendChild(d)}
   res.forEach((name,i)=>{const d=document.createElement('div');d.setAttribute('role','option');d.textContent=name;d.dataset.i=i;const s=d.style;s.padding='10px 12px';s.cursor='pointer';s.borderBottom='1px solid #eef2f7';
@@ -605,7 +610,7 @@
   else if(e.key==='Escape'){hide()}
   else if(e.key==='Tab'){hide()}},true);
  document.addEventListener('focusout',e=>{const t=e.target;if(t&&t.dataset&&t.dataset.mkCs)setTimeout(()=>{if(document.activeElement!==t)hide()},120)});
- window.addEventListener('resize',()=>{if(cur&&box&&box.style.display!=='none')place(cur)});
+ window.addEventListener('resize',()=>{if(cur&&box&&box.style.display!=='none')place(cur)});try{if(window.visualViewport)window.visualViewport.addEventListener('resize',()=>{if(cur&&box&&box.style.display!=='none')place(cur)})}catch(_){}
  window.addEventListener('scroll',()=>{if(cur&&box&&box.style.display!=='none')place(cur)},true);
  window.mkClientSearch=function(q,names){return search(q,names.map(name=>({name,n:norm(name)})),8)};
  window.mkClientNorm=norm;
