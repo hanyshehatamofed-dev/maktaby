@@ -1150,3 +1150,54 @@
  });
  window.mkUnloadGuardState=function(){return {inflight:inflight,pending:window.__maktabyStateSyncPending===true};};
 })();
+
+/* ===== Speed: show the saved local copy at once after login, refresh from the cloud in the background (added Dec 1) ===== */
+;(function(){
+ const KEY='mk_cache_owner';
+ let firstDone=false;
+ function owner(){try{return currentUser?String(currentUser.id)+'|'+String(currentUser.role):'';}catch(e){return '';}}
+ function showShield(){
+  if(document.getElementById('mkInstantShield'))return;
+  const d=document.createElement('div');d.id='mkInstantShield';d.setAttribute('dir','rtl');
+  d.style.cssText='position:fixed;inset:0;z-index:2147480000;background:transparent;cursor:progress';
+  const t=document.createElement('div');
+  t.style.cssText='position:fixed;top:0;left:0;right:0;z-index:2147480001;background:#123b63;color:#fff;text-align:center;font-size:13px;padding:5px 10px';
+  t.id='mkInstantBar';t.textContent='جارٍ تحديث البيانات من السحابة… المعروض آخر نسخة محفوظة على هذا الجهاز';
+  document.body.appendChild(d);document.body.appendChild(t);
+ }
+ function hideShield(){['mkInstantShield','mkInstantBar'].forEach(id=>{const e=document.getElementById(id);if(e)e.remove();});}
+ function install(){
+  try{
+   const f=window.loadCloudState;
+   if(typeof f==='function'&&!f.__mkInstant){
+    const w=async function(){
+     const first=!firstDone;firstDone=true;
+     let shown=false;
+     if(first){
+      try{
+       const me=owner();
+       if(me&&localStorage.getItem(KEY)===me&&typeof window.render==='function'){
+        showShield();shown=true;window.render();
+       }
+      }catch(e){hideShield();shown=false;}
+     }
+     try{
+      const r=await f.apply(this,arguments);
+      try{const me=owner();if(me)localStorage.setItem(KEY,me);}catch(e){}
+      return r;
+     }catch(e){
+      try{localStorage.removeItem(KEY);}catch(_){}
+      throw e;
+     }finally{
+      if(shown)hideShield();
+     }
+    };
+    for(const k of Object.keys(f)){try{w[k]=f[k];}catch(e){}}
+    w.__mkInstant=1;window.loadCloudState=w;
+   }
+  }catch(e){}
+ }
+ install();
+ try{setInterval(install,2000);}catch(e){}
+ window.mkInstantOpenState=function(){return {owner:owner(),cached:(function(){try{return localStorage.getItem(KEY)}catch(e){return null}})(),shield:!!document.getElementById('mkInstantShield')};};
+})();
