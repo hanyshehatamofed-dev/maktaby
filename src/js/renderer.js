@@ -1789,7 +1789,7 @@ document.addEventListener('click',function(e){
     [...tableEl.querySelectorAll('tbody tr')].forEach((tr,i)=>{
       const p=visible[i];if(!p||tr.querySelector('[data-v73="client"]'))return;
       const td=document.createElement('td');td.dataset.v73='client';const client=clientById(p.clientId);
-      if(client){td.innerHTML=`<button class="btn light" onclick="openLinkedClientV73('${esc(client.clientId)}')">${esc(client.name)}</button>${canManageOffice()?`<button class="btn light" style="margin-inline-start:4px" onclick="linkPoaToClientV73(${db.powerOfAttorneys.indexOf(p)})">تغيير</button>`:''}`;}
+      if(client){td.innerHTML=`<button class="btn light" onclick="openLinkedClientV73(${JSON.stringify(client.clientId).replace(/"/g,'&quot;')})">${esc(client.name)}</button>${canManageOffice()?`<button class="btn light" style="margin-inline-start:4px" onclick="linkPoaToClientV73(${db.powerOfAttorneys.indexOf(p)})">تغيير</button>`:''}`;}
       else td.innerHTML=`<span class="pill open">غير مرتبط</span> ${canManageOffice()?`<button class="btn goldbtn" onclick="linkPoaToClientV73(${db.powerOfAttorneys.indexOf(p)})">ربط بموكل</button>`:''}`;
       tr.appendChild(td);
     });
