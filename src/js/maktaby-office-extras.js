@@ -751,3 +751,100 @@
  const prior=render;render=function(){const r=prior.apply(this,arguments);try{tabify()}catch(e){console.warn('mk accounts tabs',e)}return r};
  window.mkAccTabify=tabify;
 })();
+
+
+/* ===== Activity log: paging + filters (added Dec 1) ===== */
+;(function(){
+ const PAGE=50;
+ function css(){if(document.getElementById('mkAuditCss'))return;const s=document.createElement('style');s.id='mkAuditCss';
+  s.textContent='#mkAuditBar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}#mkAuditBar input,#mkAuditBar select{padding:9px 10px;border:1px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:14px;background:#fff;color:#172536;min-width:150px}#mkAuditBar input{flex:1 1 220px}#mkAuditBar .mkAuditCount{color:#64748b;font-size:13px}#mkAuditBar button{padding:9px 16px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;cursor:pointer;font-family:inherit;font-size:14px}#mkAuditBar button.mkAuditMore{background:#0f2743;color:#fff;border-color:#0f2743}';
+  document.head.appendChild(s)}
+ function build(table){
+  const tb=table.querySelector('tbody');if(!tb)return;const rows=[...tb.rows];if(!rows.length)return;
+  const wrap=table.parentElement;if(!wrap||!wrap.parentElement)return;
+  const cell=(r,i)=>(r.cells[i]?r.cells[i].textContent:'').trim();
+  const acts=[...new Set(rows.map(r=>cell(r,2)).filter(Boolean))];
+  const secs=[...new Set(rows.map(r=>cell(r,3)).filter(Boolean))];
+  const SEC={'clients':'العملاء','cases':'القضايا','tasks':'المهام','expenses':'المصروفات','cloud_expenses':'المصروفات','wallet_transactions':'حركات العهد','transactions':'الحركات المالية','announcements':'الإعلانات','announcement_received':'الإعلانات','powers':'التوكيلات','poa':'التوكيلات','employees':'الموظفون','enumerations':'أرقام الحصر','payroll':'الرواتب','agreements':'الاتفاقات','incomes':'الوارد','fees':'الأتعاب','bonus_request':'البونص','staff':'الموظفون','office':'المكتب'};
+  const lab=v=>SEC[v]||v;
+  const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const bar=document.createElement('div');bar.id='mkAuditBar';
+  bar.innerHTML='<input type="search" id="mkAuditQ" placeholder="ابحث في السجل: اسم، رقم، تفاصيل"><select id="mkAuditAct"><option value="">كل الإجراءات</option>'+acts.map(a=>'<option value="'+esc(a)+'">'+esc(a)+'</option>').join('')+'</select><select id="mkAuditSec"><option value="">كل الأقسام</option>'+secs.map(a=>'<option value="'+esc(a)+'">'+esc(lab(a))+'</option>').join('')+'</select><span class="mkAuditCount" id="mkAuditCount"></span><button type="button" class="mkAuditMore" id="mkAuditMore">عرض المزيد</button>';
+  wrap.parentElement.insertBefore(bar,wrap);
+  const q=bar.querySelector('#mkAuditQ'),sa=bar.querySelector('#mkAuditAct'),ss=bar.querySelector('#mkAuditSec'),cnt=bar.querySelector('#mkAuditCount'),more=bar.querySelector('#mkAuditMore');
+  const st={shown:PAGE};
+  function apply(){
+   const t=(q.value||'').trim().toLowerCase(),a=sa.value,sec=ss.value;
+   let matched=0,shown=0;
+   for(const r of rows){
+    const ok=(!t||r.textContent.toLowerCase().indexOf(t)>=0)&&(!a||cell(r,2)===a)&&(!sec||cell(r,3)===sec);
+    if(!ok){r.style.display='none';continue}
+    matched++;
+    if(shown<st.shown){r.style.display='';shown++}else r.style.display='none';
+   }
+   cnt.textContent='عرض '+shown+' من '+matched;
+   more.style.display=shown<matched?'':'none';
+  }
+  bar.addEventListener('input',()=>{st.shown=PAGE;apply()});
+  bar.addEventListener('change',()=>{st.shown=PAGE;apply()});
+  more.addEventListener('click',()=>{st.shown+=PAGE;apply()});
+  apply();
+ }
+ const SKIP=new Set(['record_id','request_id','id','case_id','employee_id','cloudId','user_id','actor_id','created_at','updated_at','section','action','label','before','after','payload','operation']);
+ const LBL={amount:'المبلغ',category:'البند',description:'الوصف',expense_date:'تاريخ المصروف',date:'التاريخ',status:'الحالة',client:'الموكل',client_name:'الموكل',number:'الرقم',receivedBy:'من استلم',receivedDate:'تاريخ الاستلام',employee:'الموظف',employee_name:'الموظف',name:'الاسم',court:'المحكمة',roll:'الرول',decision:'القرار',judgment:'الحكم',session:'الجلسة',title:'العنوان',value:'القيمة',reason:'السبب',note:'ملاحظة',total:'الإجمالي',phone:'الهاتف',type:'النوع',entry_type:'نوع الحركة',created_by:'بواسطة',request_type:'نوع الطلب',review_note:'ملاحظة المراجعة',accused:'المتهم',caseNumber:'رقم الدعوى',enrollmentNumber:'رقم الحصر'};
+ const VAL={INSERT:'إضافة',UPDATE:'تعديل',DELETE:'حذف',approved:'معتمد',rejected:'مرفوض',pending:'معلق',credit:'إضافة عهدة',debit:'مصروف'};
+ function val(v){
+  if(v===null||v===undefined||v==='')return '—';
+  if(typeof v==='boolean')return v?'نعم':'لا';
+  if(typeof v==='object')return JSON.stringify(v);
+  const m=VAL[v];
+  return m||String(v);
+ }
+ function pairs(o,d){
+  if(!o||typeof o!=='object')return val(o);
+  d=d||0;const out=[];
+  for(const k of Object.keys(o)){
+   if(SKIP.has(k))continue;
+   const v=o[k],L=LBL[k]||k;
+   if(v&&typeof v==='object'&&!Array.isArray(v)){if(d<2){const sub=pairs(v,d+1);if(sub)out.push(L+': '+sub)}continue}
+   out.push(L+': '+val(v));
+  }
+  return out.join('، ');
+ }
+ function diffLines(b,a){
+  const keys=[...new Set([...Object.keys(b||{}),...Object.keys(a||{})])].filter(k=>!SKIP.has(k));
+  const out=[];
+  for(const k of keys){
+   if(JSON.stringify((b||{})[k])===JSON.stringify((a||{})[k]))continue;
+   out.push((LBL[k]||k)+': '+val((b||{})[k])+' ← '+val((a||{})[k]));
+  }
+  return out;
+ }
+ function pretty(t){
+  for(const r of t.querySelectorAll('tbody tr')){
+   const c=r.cells[r.cells.length-1];if(!c)continue;
+   const txt=c.textContent.trim();if(!txt||txt[0]!=='{')continue;
+   let d;try{d=JSON.parse(txt)}catch(e){continue}
+   let lines=[];
+   if(d&&(d.before!==undefined||d.after!==undefined)){
+    if(d.before&&d.after)lines=diffLines(d.before,d.after);
+    else if(d.after){const p=pairs(d.after);if(p)lines=[p]}
+    else {const p=pairs(d.before);if(p)lines=[p]}
+    if(!lines.length)lines=['لا تغييرات في الحقول المعروضة'];
+   }else{const p=pairs(d);lines=p?[p]:[]}
+   if(!lines.length)continue;
+   c.textContent='';
+   const box=document.createElement('div');
+   lines.forEach(L=>{const dv=document.createElement('div');dv.style.cssText='white-space:normal;line-height:1.7';dv.textContent=L;box.appendChild(dv)});
+   c.appendChild(box);
+  }
+ }
+ function scan(){
+  const c=document.getElementById('auditContent');if(!c)return;
+  const t=c.querySelector('table');if(!t||t.dataset.mkPaged==='1')return;
+  t.dataset.mkPaged='1';css();pretty(t);build(t);
+ }
+ let tm=null;const kick=()=>{clearTimeout(tm);tm=setTimeout(scan,120)};
+ try{new MutationObserver(kick).observe(document.body,{childList:true,subtree:true})}catch(e){}
+ kick();
+})();
