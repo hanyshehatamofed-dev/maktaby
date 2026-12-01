@@ -705,3 +705,43 @@
  window.mkRemPanel=panel;window.mkRemClientMsg=clientMsg;window.mkRemDigest=digest;
  try{inject()}catch(e){}
 })();
+
+/* ===== Accounts page: tabs instead of a long page, compact summary cards (added Dec 1) ===== */
+;(function(){
+ if(typeof render!=='function')return;
+ const KEY='mk_acc_tab';
+ if(!document.getElementById('mkAccCss')){const st=document.createElement('style');st.id='mkAccCss';st.textContent=
+  '.mk-acc-stats{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))!important;gap:10px!important}'+
+  '.mk-acc-stats .card{padding:12px 14px!important;min-height:0!important;height:auto!important}'+
+  '.mk-acc-stats .statnum{font-size:22px!important;margin:4px 0!important}'+
+  '.mk-acc-stats .statlabel{font-size:13px!important}'+
+  '.mk-acc-stats .sub{font-size:11px!important;margin-top:2px!important}'+
+  '#mkAccTabs{display:flex;gap:6px;overflow-x:auto;padding:4px 2px 8px;margin:6px 0 10px;border-bottom:1px solid #e3e8ef;-webkit-overflow-scrolling:touch}'+
+  '#mkAccTabs button{flex:0 0 auto;border:1px solid #d8e0e8;background:#fff;color:#172536;border-radius:10px;padding:9px 16px;font-weight:700;cursor:pointer;font-size:14px;white-space:nowrap}'+
+  '#mkAccTabs button[aria-selected=true]{background:#c9a24b;border-color:#c9a24b;color:#fff}'+
+  '#mkAccTabs .mkb{display:inline-block;min-width:18px;margin-inline-start:6px;padding:0 6px;border-radius:9px;background:#d33;color:#fff;font-size:11px}';
+  document.head.appendChild(st)}
+ function tabify(){
+  const app=document.getElementById('app');if(!app||typeof page==='undefined'||page!=='officeAccounts')return;
+  const secs=[...app.querySelectorAll(':scope > section.maktaby-account-accordion')];
+  if(!secs.length)return;
+  const st=app.querySelector(':scope > .stats');if(st)st.classList.add('mk-acc-stats');
+  let bar=document.getElementById('mkAccTabs');if(bar)bar.remove();
+  const items=secs.map((s,i)=>{const btn=s.querySelector(':scope > button');const body=s.querySelector(':scope > div');
+   const title=((btn&&btn.firstElementChild)?btn.firstElementChild.textContent:'').trim()||('قسم '+(i+1));
+   const m=(body&&body.querySelector('h3,h4')?body.querySelector('h3,h4').textContent:'').match(/\((\d+)\)/);
+   return {s,btn,body,title,count:m?Number(m[1]):0}});
+  let active=null;try{active=sessionStorage.getItem(KEY)}catch(_){}
+  if(!items.some(x=>x.title===active))active=(items.find(x=>x.count>0)||items[0]).title;
+  bar=document.createElement('div');bar.id='mkAccTabs';bar.setAttribute('role','tablist');bar.dir='rtl';
+  const show=title=>{try{sessionStorage.setItem(KEY,title)}catch(_){}
+   items.forEach(x=>{const on=x.title===title;x.s.style.display=on?'':'none';if(x.body)x.body.hidden=!on;if(x.btn)x.btn.style.display='none';x.tab.setAttribute('aria-selected',String(on))})};
+  items.forEach(x=>{const b=document.createElement('button');b.type='button';b.setAttribute('role','tab');b.innerHTML='';b.append(document.createTextNode(x.title));
+   if(x.count>0){const c=document.createElement('span');c.className='mkb';c.textContent=String(x.count);b.append(c)}
+   b.onclick=()=>show(x.title);x.tab=b;bar.append(b)});
+  secs[0].parentNode.insertBefore(bar,secs[0]);
+  show(active);
+ }
+ const prior=render;render=function(){const r=prior.apply(this,arguments);try{tabify()}catch(e){console.warn('mk accounts tabs',e)}return r};
+ window.mkAccTabify=tabify;
+})();
