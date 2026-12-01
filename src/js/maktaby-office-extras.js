@@ -1016,8 +1016,10 @@
  try{setTimeout(()=>remindCheck(false),4000)}catch(e){}
 })();
 
+
 /* ===== Stability: clear banner + retry on cloud-load failure; pause cloud sync until a load succeeds (added Dec 1) ===== */
 ;(function(){
+ const LIMIT=3;
  function banner(){
   let b=document.getElementById('mkCloudFailBar');
   if(!b){
@@ -1037,19 +1039,25 @@
  }
  function showFail(msg){const b=banner();b.querySelector('[data-msg]').textContent='تعذر تحميل بيانات السحابة'+(msg?': '+msg:'')+' — المعروض آخر بيانات محفوظة على هذا الجهاز، والمزامنة متوقفة حتى ينجح التحميل.';b.style.display='flex';}
  function hideFail(){const b=document.getElementById('mkCloudFailBar');if(b)b.style.display='none';}
+ function reset(){window.__mkCloudFailCount=0;window.__mkCloudLoadFailed=false;window.__mkCloudLoadError='';hideFail();}
  try{
   const orig=window.loadCloudState;
   if(typeof orig==='function'&&!orig.__mkStab){
    const w=async function(){
-    try{const r=await orig.apply(this,arguments);window.__mkCloudLoadFailed=false;window.__mkCloudLoadError='';hideFail();return r;}
-    catch(e){window.__mkCloudLoadFailed=true;window.__mkCloudLoadError=(e&&e.message)||String(e);try{showFail(window.__mkCloudLoadError)}catch(_){ }throw e;}
+    try{const r=await orig.apply(this,arguments);reset();return r;}
+    catch(e){
+     const n=(window.__mkCloudFailCount||0)+1;window.__mkCloudFailCount=n;
+     window.__mkCloudLoadError=(e&&e.message)||String(e);
+     if(n>=LIMIT){window.__mkCloudLoadFailed=true;try{showFail(window.__mkCloudLoadError)}catch(_){ }}
+     throw e;
+    }
    };
    w.__mkStab=1;window.loadCloudState=w;
   }
  }catch(e){}
- /* Pause the cloud write after a failed load: local edits keep working and save
-    locally, but the cloud sync stops with a clear reason instead of risking a
-    stale snapshot overwriting newer cloud data. */
+ /* Pause the cloud write only after repeated load failures: local edits keep
+    working and save locally, but the cloud sync stops with a clear reason
+    instead of risking a stale snapshot overwriting newer cloud data. */
  try{
   const osc=window.saveCloudState;
   if(typeof osc==='function'&&!osc.__mkStab){
@@ -1060,29 +1068,5 @@
    w.__mkStab=1;window.saveCloudState=w;
   }
  }catch(e){}
- window.mkCloudFailShow=showFail;window.mkCloudFailHide=hideFail;
-})();
-
-/* ===== Archive row dual-write (phase 1 of on-demand loading): every successful shared save also keeps a live copy of the archive sections in a separate state row id='archive'. No behavior change; prepares on-demand loading (added Dec 1) ===== */
-;(function(){
- const KEYS=['caseArchive','taskArchive','announcementArchive','clientArchive','poaArchive'];
- async function dualWrite(){
-  try{
-   if(typeof sb==='undefined'||typeof canManageOffice!=='function'||!canManageOffice())return;
-   if(typeof db==='undefined'||!db)return;
-   const data={};KEYS.forEach(k=>{data[k]=Array.isArray(db[k])?db[k]:[]});
-   const now=new Date().toISOString();
-   const r=await sb.from('office_shared_state').upsert({id:'archive',data,updated_at:now},{onConflict:'id'});
-   if(r&&r.error){window.__mkArchiveRowError=String(r.error.message||r.error);window.__mkArchiveRowOk=false;return}
-   window.__mkArchiveRowError='';window.__mkArchiveRowOk=true;
-  }catch(e){window.__mkArchiveRowError=(e&&e.message)||String(e);window.__mkArchiveRowOk=false}
- }
- try{
-  const oc=window.callAtomicStateSave;
-  if(typeof oc==='function'&&!oc.__mkDual){
-   const w=async function(){const r=await oc.apply(this,arguments);try{if(arguments[0]&&arguments[0].shared)dualWrite()}catch(e){}return r};
-   w.__mkDual=1;window.callAtomicStateSave=w;
-  }
- }catch(e){}
- window.mkArchiveDualWrite=dualWrite;
+ window.mkCloudFailShow=showFail;window.mkCloudFailHide=hideFail;window.mkCloudFailReset=reset;
 })();
