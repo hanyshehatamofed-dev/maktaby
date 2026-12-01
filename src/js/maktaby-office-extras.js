@@ -1151,7 +1151,8 @@
  window.mkUnloadGuardState=function(){return {inflight:inflight,pending:window.__maktabyStateSyncPending===true};};
 })();
 
-/* ===== Speed: show the saved local copy at once after login, refresh from the cloud in the background (added Dec 1) ===== */
+
+/* ===== Speed: show the saved local copy at once after login, refresh from the cloud in the background (added Dec 1, v2 with server access check) ===== */
 ;(function(){
  const KEY='mk_cache_owner';
  let firstDone=false;
@@ -1166,6 +1167,17 @@
   document.body.appendChild(d);document.body.appendChild(t);
  }
  function hideShield(){['mkInstantShield','mkInstantBar'].forEach(id=>{const e=document.getElementById(id);if(e)e.remove();});}
+ function clearMarker(){try{localStorage.removeItem(KEY);}catch(e){}}
+ /* The cached copy is drawn only after the server has just confirmed this session can read the shared state row. */
+ async function serverAllows(){
+  try{
+   const table=currentUser.role==='employee'?'employee_shared_state':'office_shared_state';
+   const probe=sb.from(table).select('updated_at').eq('id','main').maybeSingle();
+   const timeout=new Promise((_,rej)=>setTimeout(()=>rej(new Error('probe timeout')),5000));
+   const r=await Promise.race([probe,timeout]);
+   return !!(r&&!r.error&&r.data&&r.data.updated_at);
+  }catch(e){return false;}
+ }
  function install(){
   try{
    const f=window.loadCloudState;
@@ -1176,7 +1188,7 @@
      if(first){
       try{
        const me=owner();
-       if(me&&localStorage.getItem(KEY)===me&&typeof window.render==='function'){
+       if(me&&localStorage.getItem(KEY)===me&&typeof window.render==='function'&&await serverAllows()&&owner()===me){
         showShield();shown=true;window.render();
        }
       }catch(e){hideShield();shown=false;}
@@ -1186,7 +1198,8 @@
       try{const me=owner();if(me)localStorage.setItem(KEY,me);}catch(e){}
       return r;
      }catch(e){
-      try{localStorage.removeItem(KEY);}catch(_){}
+      clearMarker();
+      if(shown){try{const a=document.getElementById('app');if(a)a.innerHTML='';}catch(_){}}
       throw e;
      }finally{
       if(shown)hideShield();
@@ -1199,5 +1212,7 @@
  }
  install();
  try{setInterval(install,2000);}catch(e){}
+ try{if(window.sb&&sb.auth&&sb.auth.onAuthStateChange)sb.auth.onAuthStateChange(function(ev){if(ev==='SIGNED_OUT'){clearMarker();hideShield();}});}catch(e){}
  window.mkInstantOpenState=function(){return {owner:owner(),cached:(function(){try{return localStorage.getItem(KEY)}catch(e){return null}})(),shield:!!document.getElementById('mkInstantShield')};};
+ window.__mkInstantTestReset=function(){firstDone=false;};
 })();
