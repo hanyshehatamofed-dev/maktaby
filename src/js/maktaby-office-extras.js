@@ -1015,3 +1015,27 @@
  window.mkAppealCaseModal=openModal;window.mkAppealRemindCheck=remindCheck;window.mkAppealMarkFiled=markFiled;
  try{setTimeout(()=>remindCheck(false),4000)}catch(e){}
 })();
+
+/* ===== Archive row dual-write (phase 1 of on-demand loading): every successful shared save also keeps a live copy of the archive sections in a separate state row id='archive'. No behavior change; prepares on-demand loading (added Dec 1) ===== */
+;(function(){
+ const KEYS=['caseArchive','taskArchive','announcementArchive','clientArchive','poaArchive'];
+ async function dualWrite(){
+  try{
+   if(typeof sb==='undefined'||typeof canManageOffice!=='function'||!canManageOffice())return;
+   if(typeof db==='undefined'||!db)return;
+   const data={};KEYS.forEach(k=>{data[k]=Array.isArray(db[k])?db[k]:[]});
+   const now=new Date().toISOString();
+   const r=await sb.from('office_shared_state').upsert({id:'archive',data,updated_at:now},{onConflict:'id'});
+   if(r&&r.error){window.__mkArchiveRowError=String(r.error.message||r.error);window.__mkArchiveRowOk=false;return}
+   window.__mkArchiveRowError='';window.__mkArchiveRowOk=true;
+  }catch(e){window.__mkArchiveRowError=(e&&e.message)||String(e);window.__mkArchiveRowOk=false}
+ }
+ try{
+  const oc=window.callAtomicStateSave;
+  if(typeof oc==='function'&&!oc.__mkDual){
+   const w=async function(){const r=await oc.apply(this,arguments);try{if(arguments[0]&&arguments[0].shared)dualWrite()}catch(e){}return r};
+   w.__mkDual=1;window.callAtomicStateSave=w;
+  }
+ }catch(e){}
+ window.mkArchiveDualWrite=dualWrite;
+})();
