@@ -1254,3 +1254,30 @@
   }
  }catch(e){console.warn('mk accounts tabs wrap',e)}
 })();
+
+/* ===== Salaries: totals row "إجمالي المستحق" under the salaries table (added Dec 2) ===== */
+;(function(){
+ function num(t){const s=String(t||'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[^0-9.\-]/g,'');const n=parseFloat(s);return isFinite(n)?n:0}
+ function fmt(n,money){return money?(Math.round(n*100)/100).toLocaleString('en-EG',{minimumFractionDigits:2,maximumFractionDigits:2})+' ج.م':String(Math.round(n*100)/100)}
+ function addTotals(){
+  try{
+   if(typeof page==='undefined'||page!=='payroll')return;
+   const app=document.getElementById('app');if(!app)return;
+   const panel=[...app.querySelectorAll('section')].find(s=>{const h=s.querySelector('h3');return h&&/الرواتب وصافي المستحقات/.test(h.textContent||'')});
+   if(!panel)return;
+   const t=panel.querySelector('table');if(!t||t.querySelector('tfoot'))return;
+   const heads=[...t.querySelectorAll('thead th')].map(x=>x.textContent.trim());
+   const rows=[...t.querySelectorAll('tbody tr')];
+   if(!heads.length||!rows.length||!heads.includes('صافي المستحق'))return;
+   const money=['الراتب الأساسي','البونص المالي','الخصومات','صافي المستحق'],plain=['أيام البونص المعتمدة'];
+   const tr=document.createElement('tr');tr.className='mk-total-row';tr.style.cssText='font-weight:800;background:#f4f1e6';
+   heads.forEach((h,i)=>{const td=document.createElement('td');
+    if(i===0)td.textContent='إجمالي المستحق';
+    else if(money.includes(h)||plain.includes(h)){let s=0;rows.forEach(r=>{const c=r.children[i];if(c)s+=num(c.textContent)});td.textContent=fmt(s,money.includes(h))}
+    tr.appendChild(td)});
+   const f=document.createElement('tfoot');f.appendChild(tr);t.appendChild(f);
+  }catch(e){console.warn('mk salaries total',e)}
+ }
+ const prior=render;render=function(){const r=prior.apply(this,arguments);addTotals();return r};
+ window.mkSalaryTotals=addTotals;
+})();
