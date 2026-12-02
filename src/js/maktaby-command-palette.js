@@ -29,6 +29,11 @@
   const data=typeof db!=='undefined'?db:null;
   if(data){(data.clients||[]).forEach(c=>{if(norm([c.name,c.phone,c.nationalId,c.subject].join(' ')).includes(needle))hits.push({label:c.name||'موكل',icon:'👤',desc:[c.phone,c.subject].filter(Boolean).join(' · ')||'فتح ملف الموكل',run:()=>{if(typeof openClientProfile==='function')openClientProfile(c.name);else go('clients');close()}})});
    (data.cases||[]).forEach((c,i)=>{if(norm([c.number,c.client,(c.clients||[]).join(' '),c.court,c.caseType].join(' ')).includes(needle))hits.push({label:'قضية '+(c.number||'بدون رقم'),icon:'⚖',desc:[c.client,c.court,c.caseType].filter(Boolean).join(' · '),run:()=>{if(!routeVisible('cases'))return alert('القضايا غير متاحة لهذا الحساب.');page='cases';render();close()}})});
+   const cap=(arr,fn)=>{let n=0;arr.forEach(x=>{if(n<8&&fn(x)){n++}})};
+   cap(data.tasks||[],t=>{if(!norm([t.task,t.client,t.court,t.notes,t.assignee,t.kind].join(' ')).includes(needle))return false;hits.push({label:t.task||'مهمة',icon:'▤',desc:['مهمة',t.client,t.assignee,t.status].filter(Boolean).join(' · '),run:()=>{if(!routeVisible('tasks'))return alert('المهام غير متاحة لهذا الحساب.');page='tasks';render();close()}});return true});
+   cap(data.announcements||[],a=>{if(!norm([a.client,a.number,a.court,a.bailiff,a.kind,a.session,a.branch].join(' ')).includes(needle))return false;hits.push({label:'إعلان '+(a.number||a.kind||''),icon:'⚑',desc:[a.client,a.court,a.status].filter(Boolean).join(' · '),run:()=>{if(!routeVisible('announcements'))return alert('الإعلانات غير متاحة لهذا الحساب.');page='announcements';render();close()}});return true});
+   if(canManage())cap(data.employees||[],e=>{if(!norm([e.name,e.username].join(' ')).includes(needle))return false;hits.push({label:e.name||'موظف',icon:'♙',desc:'موظف',run:()=>go('employees')});return true});
+   cap(data.clients||[],c=>{if(!c.powerOfAttorneyNo||!norm(c.powerOfAttorneyNo).includes(needle))return false;if(norm([c.name,c.phone,c.nationalId,c.subject].join(' ')).includes(needle))return false;hits.push({label:c.name||'موكل',icon:'📜',desc:'توكيل رقم '+c.powerOfAttorneyNo,run:()=>{if(typeof openClientProfile==='function')openClientProfile(c.name);else go('clients');close()}});return true});
   }
   return hits.slice(0,40);
  }
