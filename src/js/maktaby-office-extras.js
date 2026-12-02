@@ -1437,3 +1437,41 @@
  };
  window.mkBoard={draw,load,move,rows:()=>rows,stages:STAGES};
 })();
+
+/* ===== Sync speed: the 15-second fallback poll first checks tiny version stamps and skips the full reload when nothing changed (added Dec 2) ===== */
+;(function(){
+ const stats={skipped:0,full:0,probeErr:0};
+ async function probe(){
+  const tabs=currentUser&&currentUser.role==='employee'?['employee_shared_state']:['office_shared_state','employee_shared_state'].concat(currentUser&&currentUser.role==='admin'?['office_financial_state']:[]);
+  const run=Promise.all(tabs.map(t=>sb.from(t).select('updated_at').eq('id','main').maybeSingle().then(r=>({t,r}))));
+  const to=new Promise((_,rej)=>setTimeout(()=>rej(new Error('probe timeout')),4000));
+  const res=await Promise.race([run,to]);
+  for(const x of res){if(!x.r||x.r.error||!x.r.data||!x.r.data.updated_at)return false;if(x.r.data.updated_at!==cloudStateVersions[x.t])return false;}
+  return true;
+ }
+ function gate(fn){
+  let ticks=0;
+  return async function(){
+   ticks++;
+   try{
+    if(!currentUser||document.hidden||window.__maktabyCloudRefreshPending||ticks%4===0||!navigator.onLine){stats.full++;return fn.apply(this,arguments);}
+    const same=await probe();
+    if(same){stats.skipped++;return;}
+   }catch(e){stats.probeErr++;}
+   stats.full++;return fn.apply(this,arguments);
+  };
+ }
+ try{
+  const si=window.setInterval;
+  if(!si.__mkSyncGate){
+   const w=function(fn,ms){
+    let f=fn;
+    try{if(ms===15000&&typeof fn==='function'&&String(fn).indexOf('15-second-fallback')>=0)f=gate(fn);}catch(e){}
+    const rest=Array.prototype.slice.call(arguments,2);
+    return si.apply(this,[f,ms].concat(rest));
+   };
+   w.__mkSyncGate=1;window.setInterval=w;
+  }
+ }catch(e){console.warn('mk sync gate',e)}
+ window.mkSyncGate=gate;window.mkSyncGateStats=function(){return {skipped:stats.skipped,full:stats.full,probeErr:stats.probeErr}};
+})();
