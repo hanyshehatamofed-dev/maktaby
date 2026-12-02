@@ -1281,3 +1281,30 @@
  const prior=render;render=function(){const r=prior.apply(this,arguments);addTotals();return r};
  window.mkSalaryTotals=addTotals;
 })();
+
+/* ===== Instant feedback: redraw the screen at once when a save starts, then confirm or restore when it ends (added Dec 2) ===== */
+;(function(){
+ const stats={early:0,afterFail:0};
+ function typing(){try{const el=document.activeElement;return !!(el&&el.matches&&el.matches('#app .session-view input, #app .session-view textarea, #app .session-view select, #app input:focus, #app textarea:focus'));}catch(e){return false}}
+ function redraw(kind){
+  try{
+   if(typeof render!=='function'||typeof currentUser==='undefined'||!currentUser)return;
+   if(document.hidden||document.querySelector('#modal.show')||window.__maktabySessionWriteInProgress||typing())return;
+   stats[kind]++;render();
+  }catch(e){console.warn('mk instant redraw',e)}
+ }
+ function wrap(name){
+  const f=window[name];
+  if(typeof f!=='function'||f.__mkInstant2)return;
+  const w=async function(){
+   setTimeout(()=>redraw('early'),0);
+   try{return await f.apply(this,arguments);}
+   catch(e){setTimeout(()=>redraw('afterFail'),0);throw e;}
+  };
+  w.__mkInstant2=1;
+  for(const k of Object.keys(f)){try{w[k]=f[k]}catch(e){}}
+  window[name]=w;
+ }
+ try{wrap('saveCloudState');wrap('saveOperationalStateV10');}catch(e){console.warn('mk instant wrap',e)}
+ window.mkInstantUiStats=function(){return {early:stats.early,afterFail:stats.afterFail}};
+})();
