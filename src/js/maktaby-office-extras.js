@@ -1475,3 +1475,60 @@
  }catch(e){console.warn('mk sync gate',e)}
  window.mkSyncGate=gate;window.mkSyncGateStats=function(){return {skipped:stats.skipped,full:stats.full,probeErr:stats.probeErr}};
 })();
+
+/* ===== Salaries: cancel / undo for deductions and bonuses, kept with a visible mark (added Dec 2) ===== */
+;(function(){
+ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ function find(kind,id){return kind==='ded'?(db.payrollEntries||[]).find(x=>String(x.id)===String(id)):(db.approvalRequests||[]).find(x=>String(x.id)===String(id)&&x.request_type==='bonus_request')}
+ function meta(kind,x){return kind==='ded'?x:(x.payload||{})}
+ async function act(kind,id,undo){
+  try{
+   if(!isAdmin())return alert('إلغاء الخصم أو البونص متاح للمدير الرئيسي فقط.');
+   if(window.__mkPayCancelBusy)return;
+   const x=find(kind,id);if(!x)return alert('السجل غير موجود. حدّث الصفحة وحاول مرة أخرى.');
+   const m=meta(kind,x);
+   if(undo&&!m.cancelledAt)return;if(!undo&&m.cancelledAt)return;
+   const what=kind==='ded'?'الخصم':'البونص';
+   let reason='';
+   if(!undo){reason=prompt('سبب إلغاء '+what+' (إجباري). سيبقى السجل ظاهرًا مع علامة "ملغي" ولا يُحذف:','');if(reason===null)return;if(!reason.trim())return alert('سبب الإلغاء مطلوب.');}
+   else if(!confirm('التراجع عن إلغاء '+what+' وإعادته للحساب؟'))return;
+   window.__mkPayCancelBusy=true;
+   const now=new Date().toISOString(),by=currentUser.name;
+   const log=(Array.isArray(m.cancelLog)?m.cancelLog.slice():[]);log.push({action:undo?'restore':'cancel',at:now,by,reason:reason.trim()});
+   const apply=o=>{if(undo){delete o.cancelledAt;delete o.cancelledBy;delete o.cancelReason}else{o.cancelledAt=now;o.cancelledBy=by;o.cancelReason=reason.trim()}o.cancelLog=log;return o};
+   if(kind==='ded'){
+    const snap=JSON.parse(JSON.stringify(x));
+    apply(x);
+    try{await persistPayrollV951();render();alert(undo?'تمت إعادة الخصم للحساب.':'تم إلغاء الخصم وبقي ظاهرًا بعلامة "ملغي". الصافي أُعيد حسابه.');}
+    catch(e){Object.keys(x).forEach(k=>delete x[k]);Object.assign(x,snap);render();alert('تعذر الحفظ ولم يتغير شيء: '+(e.message||e));}
+   }else{
+    const np=apply({...(x.payload||{})});
+    const {data,error}=await sb.from('approval_requests').update({payload:np}).eq('id',x.id).eq('status','approved').select('id');
+    if(error||!data?.length){alert('تعذر الحفظ ولم يتغير شيء: '+(error?.message||'السجل لم يعد معتمدًا'));}
+    else{await loadCloudState();render();alert(undo?'تمت إعادة البونص للحساب.':'تم إلغاء البونص وبقي ظاهرًا بعلامة "ملغي". الصافي أُعيد حسابه.');}
+   }
+  }catch(e){alert('تعذر التنفيذ: '+(e.message||e))}
+  finally{window.__mkPayCancelBusy=false}
+ }
+ window.mkPayCancel=(k,i)=>act(k,i,false);window.mkPayRestore=(k,i)=>act(k,i,true);
+ function decorate(){
+  try{
+   if(typeof page==='undefined'||page!=='payroll'||!isAdmin())return;
+   const app=document.getElementById('app');if(!app)return;
+   const panel=[...app.querySelectorAll('section')].find(s=>{const h=s.querySelector('h3');return h&&/تفاصيل حركات الشهر/.test(h.textContent||'')});
+   const t=panel&&panel.querySelector('table');if(!t||t.dataset.mkCancel)return;t.dataset.mkCancel='1';
+   const hr=t.querySelector('thead tr');if(hr){const th=document.createElement('th');th.textContent='إلغاء / تراجع';hr.appendChild(th)}
+   t.querySelectorAll('tbody tr').forEach(tr=>{
+    const kind=tr.dataset.payKind,id=tr.dataset.payId;const td=document.createElement('td');
+    if(!kind||!id){tr.appendChild(td);return}
+    const x=find(kind,id),m=x?meta(kind,x):{};
+    if(m.cancelledAt){
+     tr.style.cssText='background:#fdf0f0;color:#8a2b2b';[...tr.children].forEach(c=>c.style.textDecoration='line-through');
+     td.innerHTML='<b>ملغي</b><div style="font-size:11px">'+esc(String(m.cancelledAt).slice(0,10))+' — '+esc(m.cancelledBy||'')+'<br>'+esc(m.cancelReason||'')+'</div><button type="button" class="btn light" onclick="mkPayRestore(\''+esc(kind)+'\',\''+esc(id)+'\')">تراجع عن الإلغاء</button>';
+    }else td.innerHTML='<button type="button" class="btn danger" onclick="mkPayCancel(\''+esc(kind)+'\',\''+esc(id)+'\')">إلغاء</button>';
+    tr.appendChild(td);
+   });
+  }catch(e){console.warn('mk pay cancel',e)}
+ }
+ const prior=render;render=function(){const r=prior.apply(this,arguments);decorate();return r};
+})();
