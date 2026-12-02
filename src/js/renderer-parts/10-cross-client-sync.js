@@ -1,0 +1,76 @@
+/* MAKTABY PRO 10 — reliable cross-client synchronization and desktop wrapper support.
+   Supabase remains the single source of truth. Realtime is primary; polling and
+   reconnect/visibility refresh are safety nets. No local data is pushed blindly. */
+(()=>{'use strict';
+  const SYNC_VERSION='10.0.0';
+  let poller=null, refreshTimer=null, refreshInFlight=false, lastSuccessfulSync=0;
+  const status=(msg)=>{try{if(typeof setCloudStatus==='function')setCloudStatus(msg);const b=document.getElementById('cloudStatus');if(b)b.title='MAKTABY '+SYNC_VERSION+' | آخر اتصال ناجح: '+(lastSuccessfulSync?new Date(lastSuccessfulSync).toLocaleTimeString('ar-EG'):'لم يتم بعد');}catch{}};
+  function sessionEditorIsActive(){
+    const el=document.activeElement;
+    return !!(page==='cases' && el && el.matches && el.matches('#app .session-view input, #app .session-view textarea, #app .session-view select'));
+  }
+  async function safeRefresh(reason){
+    if(!currentUser||refreshInFlight||!navigator.onLine)return;
+    // Never replace the cases DOM while the user is typing a session date,
+    // adjournment reason, or decision. Realtime and polling refreshes are deferred.
+    if(window.__maktabySessionWriteInProgress||sessionEditorIsActive()){
+      window.__maktabyCloudRefreshPending=true;
+      return;
+    }
+    if(document.querySelector('#modal.show')){window.__maktabyCloudRefreshPending=true;return;}
+    refreshInFlight=true;
+    try{
+      status('جارٍ تحديث البيانات من السحابة…');
+      await loadCloudState();
+      lastSuccessfulSync=Date.now();
+      status('متصل ومتزامن ✓');
+    }catch(e){
+      console.warn('MAKTABY sync refresh ('+reason+'):',e);
+      status('تعذر التحديث — إعادة المحاولة تلقائياً');
+    }finally{refreshInFlight=false;}
+  }
+  function queueRefresh(reason,delay=350){clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>safeRefresh(reason),delay);}
+  // After the user leaves an inline session field, wait for a short quiet
+  // period before applying any deferred cloud refresh.
+  document.addEventListener('focusout',e=>{
+    if(!e.target?.matches?.('#app .session-view input, #app .session-view textarea, #app .session-view select'))return;
+    setTimeout(()=>{
+      if(!sessionEditorIsActive()&&window.__maktabyCloudRefreshPending&&!window.__maktabySessionWriteInProgress){
+        window.__maktabyCloudRefreshPending=false;
+        queueRefresh('session-editor-blur',900);
+      }
+    },700);
+  },true);
+  // Replace the previous fire-and-forget realtime setup with status-aware subscriptions.
+  window.startRealtime=function(){
+    try{if(realtimeChannel)sb.removeChannel(realtimeChannel);}catch{}
+    realtimeChannel=sb.channel('maktaby-pro10-live')
+      .on('postgres_changes',{event:'*',schema:'public',table:'office_shared_state'},()=>queueRefresh('office_shared_state'))
+      .on('postgres_changes',{event:'*',schema:'public',table:'employee_shared_state'},()=>queueRefresh('employee_shared_state'))
+      .on('postgres_changes',{event:'*',schema:'public',table:'expenses'},()=>queueRefresh('expenses'))
+      .on('postgres_changes',{event:'*',schema:'public',table:'wallet_transactions'},()=>queueRefresh('wallet_transactions'))
+      .on('postgres_changes',{event:'*',schema:'public',table:'client_documents'},()=>queueRefresh('client_documents'))
+      .on('postgres_changes',{event:'*',schema:'public',table:'office_financial_state'},()=>queueRefresh('office_financial_state'))
+      .on('postgres_changes',{event:'*',schema:'public',table:'approval_requests'},()=>{queueRefresh('approval_requests');if(typeof refreshApprovalRequests==='function')refreshApprovalRequests(false).catch(()=>{});})
+      .subscribe((state)=>{
+        if(state==='SUBSCRIBED'){status('اتصال مباشر — المزامنة الفورية مفعّلة ✓');queueRefresh('realtime-connected',100);}
+        else if(state==='CHANNEL_ERROR'||state==='TIMED_OUT'||state==='CLOSED'){status('الاتصال المباشر غير مستقر — المزامنة الاحتياطية تعمل');}
+      });
+    if(poller)clearInterval(poller);
+    // 15-second fallback catches changes even if realtime delivery is interrupted.
+    poller=setInterval(()=>safeRefresh('15-second-fallback'),15000);
+    if(approvalPoller)clearInterval(approvalPoller);
+    if(typeof canReview==='function'&&canReview()&&typeof refreshApprovalRequests==='function')
+      approvalPoller=setInterval(()=>refreshApprovalRequests(true).catch(()=>{}),20000);
+    status('تم تشغيل المزامنة — جارٍ التحقق…');
+  };
+  // Recheck immediately when the app returns to foreground or network is restored.
+  window.addEventListener('online',()=>{status('عاد الإنترنت — جارٍ استرجاع المزامنة…');queueRefresh('online',100);});
+  window.addEventListener('offline',()=>status('غير متصل — لن تُعتمد التعديلات حتى عودة الاتصال'));
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)queueRefresh('app-visible',100);});
+  window.addEventListener('focus',()=>queueRefresh('window-focus',100));
+  // Expose a harmless diagnostic for support; it contains no client or financial data.
+  window.MAKTABY_SYNC_DIAGNOSTICS=()=>({version:SYNC_VERSION,online:navigator.onLine,lastSuccessfulSync:lastSuccessfulSync?new Date(lastSuccessfulSync).toISOString():null,realtimeActive:!!realtimeChannel});
+})();
+
+
