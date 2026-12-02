@@ -1242,3 +1242,15 @@
  try{mount();setInterval(mount,2000);}catch(e){}
  window.mkExportBackup=doExport;
 })();
+
+/* ===== Fix: keep the accounts tabs after custody actions that redraw the page directly (added Dec 2) ===== */
+;(function(){
+ try{
+  if(typeof renderOfficeAccountsV54==='function'&&!renderOfficeAccountsV54.__mkTabs){
+   const prior=renderOfficeAccountsV54;
+   const w=function(){const r=prior.apply(this,arguments);try{if(typeof window.mkAccTabify==='function')window.mkAccTabify()}catch(e){console.warn('mk accounts tabs',e)}return r};
+   w.__mkTabs=1;
+   renderOfficeAccountsV54=w;
+  }
+ }catch(e){console.warn('mk accounts tabs wrap',e)}
+})();
