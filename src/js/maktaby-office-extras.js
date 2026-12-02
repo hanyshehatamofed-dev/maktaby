@@ -1355,6 +1355,7 @@
   }catch(e){console.warn('mk feed',e)}
  }
  const prior=render;render=function(){const r=prior.apply(this,arguments);build();return r};
+ try{const a=document.getElementById('app');if(a){let q=null;new MutationObserver(()=>{if(q)return;q=setTimeout(()=>{q=null;try{if(page==='clientProfile'&&!document.getElementById('mkFeed'))build()}catch(e){}},150)}).observe(a,{childList:true})}}catch(e){}
  window.mkClientFeed=build;window.mkClientFeedCollect=collect;
 })();
 
