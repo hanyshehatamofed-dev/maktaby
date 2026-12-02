@@ -1532,3 +1532,115 @@
  }
  const prior=render;render=function(){const r=prior.apply(this,arguments);decorate();return r};
 })();
+
+/* ===== Task follow-up board: who finished / who is late, overdue alert, monthly report, tick in "مهامي" (added Dec 3) ===== */
+;(function(){
+ const X=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const nk=s=>String(s==null?'':s).toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/\./g,' ').replace(/\s+/g,' ').trim();
+ const done=s=>{try{return taskStatusIsCompletedV10(s)}catch(e){return ['تم التنفيذ','منتهي'].includes(s)}};
+ const td=()=>{try{return today()}catch(e){return new Date().toISOString().slice(0,10)}};
+ const mgr=()=>{try{return canManageOffice()}catch(e){return false}};
+ const d10=v=>String(v||'').slice(0,10);
+ function groups(){
+  const g=new Map();
+  const get=(id,name)=>{const n=nk(name);let k=id?('id:'+id):(n&&n!=='الاداري'?('n:'+n):'none');
+   if(!id&&k.startsWith('n:')){for(const [kk,v] of g){if(v.nk===n&&kk!=='none'){k=kk;break}}}
+   if(!g.has(k))g.set(k,{key:k,nk:n,name:k==='none'?'غير مسند':name,open:[],done:[]});return g.get(k)};
+  (db.employees||[]).filter(e=>e&&e.id&&e.name).forEach(e=>get(e.id,e.name));
+  (db.tasks||[]).forEach(t=>{if(!t)return;const gr=get(t.assigneeId,t.assignee);(done(t.status)?gr.done:gr.open).push(t)});
+  (db.taskArchive||[]).forEach(t=>{if(!t)return;const gr=get(t.assigneeId,t.assignee||t.completedBy);gr.done.push(t)});
+  return [...g.values()];
+ }
+ function stats(g,t0){
+  const late=g.open.filter(t=>d10(t.date)&&d10(t.date)<t0),dueToday=g.open.filter(t=>d10(t.date)===t0);
+  const doneToday=g.done.filter(t=>d10(t.completionDate)===t0);
+  return {late,dueToday,doneToday};
+ }
+ function monthStats(g,m){
+  const all=[...g.open,...g.done].filter(t=>d10(t.date).slice(0,7)===m);
+  const dn=all.filter(t=>done(t.status));
+  const onTime=dn.filter(t=>!d10(t.completionDate)||!d10(t.date)||d10(t.completionDate)<=d10(t.date));
+  const t0=td();const notDone=all.length-dn.length;const overdueOpen=all.filter(t=>!done(t.status)&&d10(t.date)<t0).length;
+  return {total:all.length,done:dn.length,onTime:onTime.length,lateDone:dn.length-onTime.length,notDone,overdueOpen,rate:all.length?Math.round(dn.length*100/all.length):null};
+ }
+ let month=td().slice(0,7);
+ function monthTable(gs){
+  const rows=gs.map(g=>({g,s:monthStats(g,month)})).filter(x=>x.s.total>0);
+  if(!rows.length)return '<div class="sub">لا توجد مهام مستحقة في هذا الشهر.</div>';
+  return '<table><thead><tr><th>الموظف</th><th>مهام الشهر</th><th>منجزة</th><th>في الموعد</th><th>منجزة متأخرًا</th><th>غير منجزة</th><th>متأخرة حاليًا</th><th>نسبة الإنجاز</th></tr></thead><tbody>'+rows.map(({g,s})=>`<tr><td><b>${X(g.name)}</b></td><td>${s.total}</td><td>${s.done}</td><td>${s.onTime}</td><td>${s.lateDone}</td><td>${s.notDone}</td><td style="${s.overdueOpen?'color:#b3261e;font-weight:700':''}">${s.overdueOpen}</td><td><b>${s.rate==null?'—':s.rate+'%'}</b></td></tr>`).join('')+'</tbody></table>';
+ }
+ function build(){
+  const t0=td(),gs=groups();
+  const rows=gs.map(g=>({g,s:stats(g,t0)})).filter(x=>x.g.open.length||x.g.done.length);
+  const today_=rows.map(({g,s})=>`<tr><td><b>${X(g.name)}</b></td><td>${g.open.length}</td><td>${s.dueToday.length}</td><td style="${s.late.length?'color:#b3261e;font-weight:800':''}">${s.late.length}</td><td style="color:#1b6e3c;font-weight:700">${s.doneToday.length}</td><td style="font-size:12px">${s.late.slice(0,4).map(t=>X(t.task||'—')+' ('+X(d10(t.date))+')').join('<br>')}${s.late.length>4?'<br>…':''}</td></tr>`).join('');
+  return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px"><h2 style="margin:0;flex:1">متابعة مهام الموظفين</h2><button type="button" class="btn light" onclick="mkBoardPrint()">طباعة تقرير الشهر</button><button type="button" class="btn danger" onclick="mkBoardClose()">إغلاق</button></div>
+  <section class="panel"><h3>اليوم (${X(t0)})</h3><div style="overflow:auto"><table><thead><tr><th>الموظف</th><th>مهام مفتوحة</th><th>مستحقة اليوم</th><th>متأخرة</th><th>أُنجزت اليوم</th><th>أقدم المتأخرات</th></tr></thead><tbody>${today_||'<tr><td colspan="6">لا توجد بيانات.</td></tr>'}</tbody></table></div></section>
+  <section class="panel" style="margin-top:14px" id="mkBoardMonth"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h3 style="margin:0;flex:1">تقرير الإنجاز الشهري لكل موظف</h3><label>الشهر <input type="month" value="${X(month)}" onchange="mkBoardMonth(this.value)"></label></div><div style="overflow:auto;margin-top:8px" id="mkBoardMonthBody">${monthTable(gs)}</div><div class="sub" style="margin-top:6px">تُحسب المهام حسب تاريخ الاستحقاق. "في الموعد" = أُنجزت في تاريخ الاستحقاق أو قبله.</div></section>`;
+ }
+ function open(){
+  if(!mgr())return;let ov=document.getElementById('mkBoard');
+  if(!ov){ov=document.createElement('div');ov.id='mkBoard';ov.dir='rtl';ov.style.cssText='position:fixed;inset:0;z-index:9000;background:#f5f6f8;overflow:auto;padding:18px';document.body.appendChild(ov)}
+  ov.innerHTML=build();
+ }
+ window.mkBoardOpen=open;
+ window.mkBoardClose=()=>{const o=document.getElementById('mkBoard');if(o)o.remove()};
+ window.mkBoardMonth=v=>{if(!/^\d{4}-\d{2}$/.test(v||''))return;month=v;const b=document.getElementById('mkBoardMonthBody');if(b)b.innerHTML=monthTable(groups())};
+ window.mkBoardPrint=()=>{
+  const html=`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تقرير إنجاز المهام ${X(month)}</title><style>body{font-family:Tahoma,Arial,sans-serif;padding:24px}h1{text-align:center;font-size:20px}table{width:100%;border-collapse:collapse;margin-top:14px}th,td{border:1px solid #999;padding:8px;text-align:center}th{background:#eee}</style></head><body><h1>تقرير إنجاز المهام عن شهر ${X(month)}</h1>${monthTable(groups())}<script>window.onload=function(){window.print()}<\/script></body></html>`;
+  const w=window.open('','_blank');if(!w)return alert('اسمح بالنوافذ المنبثقة للطباعة.');w.document.open();w.document.write(html);w.document.close();
+ };
+ function nav(){
+  try{
+   const n=document.getElementById('nav');if(!n||typeof currentUser==='undefined'||!currentUser)return;
+   let b=n.querySelector('[data-mk="taskboard"]');
+   if(!mgr()){if(b)b.remove();return}
+   if(!b){b=document.createElement('button');b.dataset.mk='taskboard';b.textContent='متابعة المهام';b.type='button';b.onclick=ev=>{ev.stopPropagation();open()};n.appendChild(b)}
+  }catch(e){console.warn('mk board nav',e)}
+ }
+ /* automatic overdue alert, once per day per person per browser session */
+ function alertOnce(){
+  try{
+   if(typeof currentUser==='undefined'||!currentUser||!Array.isArray(db.tasks))return;
+   const key='mkOverdueAlert:'+td()+':'+(currentUser.id||currentUser.name);
+   if(sessionStorage.getItem(key)||document.getElementById('mkOverdueBar'))return;
+   const t0=td();let msg='',act='';
+   if(mgr()){
+    const gs=groups().map(g=>({g,s:stats(g,t0)})).filter(x=>x.s.late.length);
+    const n=gs.reduce((a,x)=>a+x.s.late.length,0);
+    if(!n){sessionStorage.setItem(key,'1');return}
+    msg=`يوجد ${n} مهمة متأخرة لدى ${gs.length} من الموظفين/البنود.`;act='<button type="button" class="btn goldbtn" onclick="mkBoardOpen();mkBarDismiss()">عرض المتابعة</button>';
+   }else{
+    const u=currentUser,mine=(db.tasks||[]).filter(t=>!done(t.status)&&((t.assigneeId&&u.id&&t.assigneeId===u.id)||nk(t.assignee)===nk(u.name)));
+    const late=mine.filter(t=>d10(t.date)&&d10(t.date)<t0).length,due=mine.filter(t=>d10(t.date)===t0).length;
+    if(!late&&!due){sessionStorage.setItem(key,'1');return}
+    msg=(late?`لديك ${late} مهمة متأخرة. `:'')+(due?`ولديك ${due} مهمة مستحقة اليوم.`:'');
+   }
+   const bar=document.createElement('div');bar.id='mkOverdueBar';bar.dir='rtl';bar.style.cssText='position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:9500;background:#fff3f1;border:1px solid #e0a39b;color:#8a2b21;border-radius:12px;padding:10px 16px;box-shadow:0 6px 24px rgba(0,0,0,.18);display:flex;gap:10px;align-items:center;max-width:92vw';
+   bar.innerHTML=`<b>⏰ تنبيه المهام</b><span>${X(msg)}</span>${act}<button type="button" class="btn light" onclick="mkBarDismiss()">تم</button>`;
+   window.mkBarDismiss=()=>{sessionStorage.setItem(key,'1');bar.remove()};
+   document.body.appendChild(bar);
+  }catch(e){console.warn('mk overdue alert',e)}
+ }
+ /* tick button inside "مهامي" using the existing completion flows */
+ function ticks(){
+  try{
+   const box=document.getElementById('mkMine');if(!box||box.dataset.mkTick)return;
+   const tb=box.querySelector('table');if(!tb)return;
+   const canAdmin=mgr(),canReq=(typeof isLimitedStaff==='function'&&isLimitedStaff());
+   box.dataset.mkTick='1';if(!canAdmin&&!canReq)return;
+   const t0=td();const hr=tb.querySelector('thead tr');if(hr)hr.appendChild(document.createElement('th'));
+   tb.querySelectorAll('tbody tr').forEach(tr=>{
+    const c=tr.children;const date=(c[0]?.textContent||'').trim(),name=(c[1]?.textContent||'').trim();
+    const cell=document.createElement('td');tr.appendChild(cell);
+    if(date&&date<t0)tr.style.background='#fff3f1';
+    const idxs=[];(db.tasks||[]).forEach((t,i)=>{if(String(t.task||'').trim()===name&&d10(t.date)===date&&!done(t.status))idxs.push(i)});
+    if(idxs.length!==1)return;
+    const b=document.createElement('button');b.type='button';b.className='btn goldbtn';b.textContent='✔ تم';
+    b.onclick=()=>{const i=idxs[0];if(canAdmin&&typeof completeAdminTaskV745==='function')completeAdminTaskV745(i);else if(typeof requestTaskCompletionV104==='function')requestTaskCompletionV104(i)};
+    cell.appendChild(b);
+   });
+  }catch(e){console.warn('mk ticks',e)}
+ }
+ const prior=render;render=function(){const r=prior.apply(this,arguments);nav();ticks();setTimeout(alertOnce,1500);return r};
+ window.mkBoardStats=()=>groups().map(g=>({name:g.name,open:g.open.length,done:g.done.length}));
+})();
