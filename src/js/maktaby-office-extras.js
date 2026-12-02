@@ -1281,3 +1281,158 @@
  const prior=render;render=function(){const r=prior.apply(this,arguments);addTotals();return r};
  window.mkSalaryTotals=addTotals;
 })();
+
+/* ===== Instant feedback: redraw the screen at once when a save starts, then confirm or restore when it ends (added Dec 2) ===== */
+;(function(){
+ const stats={early:0,afterFail:0};
+ function typing(){try{const el=document.activeElement;return !!(el&&el.matches&&el.matches('#app .session-view input, #app .session-view textarea, #app .session-view select, #app input:focus, #app textarea:focus'));}catch(e){return false}}
+ function redraw(kind){
+  try{
+   if(typeof render!=='function'||typeof currentUser==='undefined'||!currentUser)return;
+   if(document.hidden||document.querySelector('#modal.show')||window.__maktabySessionWriteInProgress||typing())return;
+   stats[kind]++;render();
+  }catch(e){console.warn('mk instant redraw',e)}
+ }
+ function wrap(name){
+  const f=window[name];
+  if(typeof f!=='function'||f.__mkInstant2)return;
+  const w=async function(){
+   setTimeout(()=>redraw('early'),0);
+   try{return await f.apply(this,arguments);}
+   catch(e){setTimeout(()=>redraw('afterFail'),0);throw e;}
+  };
+  w.__mkInstant2=1;
+  for(const k of Object.keys(f)){try{w[k]=f[k]}catch(e){}}
+  window[name]=w;
+ }
+ try{wrap('saveCloudState');wrap('saveOperationalStateV10');}catch(e){console.warn('mk instant wrap',e)}
+ window.mkInstantUiStats=function(){return {early:stats.early,afterFail:stats.afterFail}};
+})();
+
+/* ===== Client activity feed: one chronological list of sessions, tasks, announcements, expenses, documents (added Dec 2) ===== */
+;(function(){
+ const PAGE=25;
+ function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+ function same(a,b){return String(a||'').trim().replace(/\s+/g,' ')===String(b||'').trim().replace(/\s+/g,' ')&&String(a||'').trim()!==''}
+ function money(n){return (Number(n)||0).toLocaleString('en-US',{maximumFractionDigits:2})+' ج'}
+ function collect(name){
+  const ev=[];const d=db||{};
+  (d.cases||[]).forEach(c=>{if(same(c.client,name)||(Array.isArray(c.clients)&&c.clients.some(x=>same(x,name))))ev.push({date:String(c.date||'').slice(0,10),icon:'⚖',type:'جلسة',text:['قضية '+(c.number||''),c.court,c.action].filter(Boolean).join(' · '),detail:c.result||''})});
+  (d.tasks||[]).forEach(t=>{if(same(t.client,name))ev.push({date:String(t.date||'').slice(0,10),icon:'▤',type:'مهمة',text:[t.task,t.assignee].filter(Boolean).join(' · '),detail:t.status||''})});
+  (d.announcements||[]).forEach(a=>{if(same(a.client,name))ev.push({date:String(a.deliveryDate||a.receivedDate||a.session||'').slice(0,10),icon:'⚑',type:'إعلان',text:[a.kind,a.number].filter(Boolean).join(' · '),detail:a.status||''})});
+  (d.cloudExpenses||[]).forEach(x=>{if(same(x.client,name))ev.push({date:String(x.date||'').slice(0,10),icon:'＋',type:'مصروف',text:[x.title,x.category].filter(Boolean).join(' · '),detail:canManageOffice()?money(x.amount):''})});
+  (d.clientDocuments||[]).forEach(x=>{if(same(x.client_name,name))ev.push({date:String(x.created_at||'').slice(0,10),icon:'📎',type:'مستند',text:x.file_name||'',detail:x.category||''})});
+  if(isAdmin())(d.transactions||[]).forEach(x=>{if(x&&!x.voidedAt&&x.kind==='وارد'&&same(x.client,name))ev.push({date:String(x.date||'').slice(0,10),icon:'ج',type:'وارد',text:x.enrollmentNumber?('رقم حصر '+x.enrollmentNumber):'دفعة',detail:money(x.amount)})});
+  ev.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  return ev;
+ }
+ function build(){
+  try{
+   if(typeof page==='undefined'||page!=='clientProfile'||typeof currentUser==='undefined'||!currentUser)return;
+   const app=document.getElementById('app');if(!app)return;
+   const name=typeof selectedClientNameV54!=='undefined'?selectedClientNameV54:'';if(!name)return;
+   const old=document.getElementById('mkFeed');if(old)old.remove();
+   const ev=collect(name);
+   const box=el('details','panel');box.id='mkFeed';box.style.marginTop='14px';box.open=ev.length>0&&ev.length<=PAGE;
+   const sum=el('summary',null,'سجل نشاط الموكل ('+ev.length+')');sum.style.cssText='cursor:pointer;font-weight:800';box.appendChild(sum);
+   const list=el('div');list.style.marginTop='10px';box.appendChild(list);
+   let shown=0;
+   const more=el('button','btn light','عرض المزيد');more.type='button';more.style.marginTop='10px';
+   function paint(){
+    ev.slice(shown,shown+PAGE).forEach(e=>{
+     const row=el('div');row.style.cssText='display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid #e3e8ef';
+     row.appendChild(el('span',null,e.icon)).style.cssText='min-width:22px;text-align:center';
+     const mid=el('div');mid.style.flex='1';
+     const t=el('div',null,e.type+': '+(e.text||'—'));t.style.fontWeight='700';mid.appendChild(t);
+     if(e.detail){const s=el('div',null,e.detail);s.style.cssText='color:#5b6b7c;font-size:13px';mid.appendChild(s)}
+     row.appendChild(mid);const dt=el('span',null,e.date||'—');dt.style.cssText='color:#5b6b7c;font-size:13px;white-space:nowrap';row.appendChild(dt);
+     list.appendChild(row)});
+    shown=Math.min(ev.length,shown+PAGE);more.style.display=shown<ev.length?'':'none';
+   }
+   more.onclick=paint;
+   if(!ev.length)list.appendChild(el('div',null,'لا توجد أنشطة مسجلة لهذا الموكل بعد.'));else paint();
+   box.appendChild(more);app.appendChild(box);
+  }catch(e){console.warn('mk feed',e)}
+ }
+ const prior=render;render=function(){const r=prior.apply(this,arguments);build();return r};
+ window.mkClientFeed=build;window.mkClientFeedCollect=collect;
+})();
+
+/* ===== Pipeline board: kanban view of the existing CRM leads by status (added Dec 2). Uses the existing crm_leads table and statuses; no new storage. ===== */
+;(function(){
+ const STAGES=['جديد','تم التواصل','متابعة','تم تحديد مقابلة','تم التعاقد','مرفوض'];
+ const PAGEKEY='crmBoard';
+ let rows=[],loading=false,loadErr='';
+ function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+ async function load(){
+  if(loading)return;loading=true;loadErr='';
+  try{
+   const r=await sb.from('crm_leads').select('id,client_name,phone,legal_type,lead_status,next_followup,assigned_to,created_at').order('created_at',{ascending:false});
+   if(r.error)throw r.error;rows=r.data||[];
+  }catch(e){loadErr=e.message||'تعذر التحميل'}
+  finally{loading=false}
+  if(page===PAGEKEY)draw();
+ }
+ async function move(id,to){
+  const row=rows.find(x=>x.id===id);if(!row||row.lead_status===to)return;
+  if(!canManageOffice()){alert('تعديل العملاء المحتملين متاح للمدير ومديرة المكتب فقط.');return}
+  const from=row.lead_status;row.lead_status=to;draw();
+  try{
+   const r=await sb.from('crm_leads').update({lead_status:to,updated_at:new Date().toISOString()}).eq('id',id);
+   if(r&&r.error)throw r.error;
+  }catch(e){row.lead_status=from;draw();alert('تعذر نقل العميل: '+(e.message||'خطأ في الحفظ')+'\nتمت إعادة البطاقة لمكانها.')}
+ }
+ function draw(){
+  if(page!==PAGEKEY)return;
+  const app=document.getElementById('app');if(!app)return;
+  if(!canManageOffice()){app.textContent='لوحة المراحل متاحة للمدير ومديرة المكتب فقط.';return}
+  app.textContent='';
+  const head=el('div','pagehead');const h=el('div');h.appendChild(el('h1',null,'لوحة مراحل العملاء'));h.appendChild(el('div','sub','اسحب البطاقة إلى المرحلة التالية أو اخترها من القائمة. نفس بيانات وحالات العملاء المحتملين في CRM.'));head.appendChild(h);
+  const act=el('div','actions');const rf=el('button','btn light','تحديث');rf.type='button';rf.onclick=load;act.appendChild(rf);head.appendChild(act);app.appendChild(head);
+  if(loadErr){const n=el('div','notice','تعذر تحميل العملاء المحتملين: '+loadErr);n.setAttribute('role','alert');app.appendChild(n)}
+  if(loading&&!rows.length){app.appendChild(el('div','notice','جارٍ التحميل…'));return}
+  const t=new Date().toISOString().slice(0,10);
+  const wrap=el('div');wrap.style.cssText='display:flex;gap:12px;overflow-x:auto;align-items:flex-start;padding-bottom:12px';wrap.dir='rtl';
+  STAGES.forEach(s=>{
+   const items=rows.filter(x=>x.lead_status===s);
+   const col=el('div');col.style.cssText='flex:0 0 250px;background:#f4f6fa;border:1px solid #e3e8ef;border-radius:12px;padding:10px;min-height:120px';
+   col.dataset.stage=s;
+   const ch=el('div',null,s+' ('+items.length+')');ch.style.cssText='font-weight:800;margin-bottom:8px';col.appendChild(ch);
+   col.addEventListener('dragover',e=>{e.preventDefault();col.style.background='#eaf0f8'});
+   col.addEventListener('dragleave',()=>{col.style.background='#f4f6fa'});
+   col.addEventListener('drop',e=>{e.preventDefault();col.style.background='#f4f6fa';const id=e.dataTransfer.getData('text/plain');if(id)move(id,s)});
+   items.forEach(x=>{
+    const c=el('div');c.draggable=true;c.dataset.id=x.id;c.style.cssText='background:#fff;border:1px solid #d8e0e8;border-radius:10px;padding:9px;margin-bottom:8px;cursor:grab';
+    c.addEventListener('dragstart',e=>{e.dataTransfer.setData('text/plain',x.id);e.dataTransfer.effectAllowed='move'});
+    const n=el('div',null,x.client_name||'—');n.style.fontWeight='700';c.appendChild(n);
+    const sub=[x.legal_type,x.phone].filter(Boolean).join(' · ');if(sub){const d=el('div',null,sub);d.style.cssText='font-size:13px;color:#5b6b7c';c.appendChild(d)}
+    if(x.next_followup){const late=x.next_followup<=t&&!['تم التعاقد','مرفوض'].includes(s);const f=el('div',null,'متابعة: '+x.next_followup);f.style.cssText='font-size:13px;color:'+(late?'#c0392b':'#5b6b7c')+(late?';font-weight:700':'');c.appendChild(f)}
+    const sel=el('select');sel.setAttribute('aria-label','نقل إلى مرحلة');sel.style.cssText='margin-top:6px;width:100%';
+    STAGES.forEach(o=>{const op=el('option',null,o);op.value=o;if(o===s)op.selected=true;sel.appendChild(op)});
+    sel.onchange=()=>move(x.id,sel.value);c.appendChild(sel);
+    col.appendChild(c)});
+   wrap.appendChild(col)});
+  app.appendChild(wrap);
+ }
+ function ensureNav(){
+  const nav=document.getElementById('nav')||document.querySelector('.nav');if(!nav)return;
+  let b=nav.querySelector('[data-page="'+PAGEKEY+'"]');
+  if(!canManageOffice()){if(b)b.style.display='none';return}
+  if(!b){b=document.createElement('button');b.type='button';b.dataset.page=PAGEKEY;b.textContent='لوحة مراحل العملاء';
+   b.onclick=()=>{if(!currentUser)return;page=PAGEKEY;render();};
+   const crm=nav.querySelector('[data-page="crm"]');if(crm&&crm.nextSibling)nav.insertBefore(b,crm.nextSibling);else nav.appendChild(b)}
+  b.style.display='';
+ }
+ const prior=render;
+ render=function(){
+  try{ensureNav()}catch(e){}
+  if(typeof page!=='undefined'&&page===PAGEKEY&&typeof currentUser!=='undefined'&&currentUser){
+   const t=document.getElementById('topTitle');if(t)t.textContent='لوحة مراحل العملاء';
+   document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page===PAGEKEY));
+   draw();if(!rows.length&&!loading)load();else if(rows.length&&!loading&&!window.__mkBoardFresh){window.__mkBoardFresh=1;load();setTimeout(()=>{window.__mkBoardFresh=0},20000)}
+   return;
+  }
+  return prior.apply(this,arguments);
+ };
+ window.mkBoard={draw,load,move,rows:()=>rows,stages:STAGES};
+})();
