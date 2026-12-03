@@ -2150,6 +2150,11 @@ window.maktabyDocsExportPoaWord=()=>{const a=window._maktabyPoaPrint,field=docum
 window.maktabyDocsExport=()=>{let b=new Blob([JSON.stringify(read(),null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='Maktaby_LegalDocs_Backup.json';a.click();URL.revokeObjectURL(a.href)};
 window.maktabyDocsImport=e=>{let f=e.target.files?.[0];if(!f)return;let r=new FileReader();r.onload=()=>{try{let x=JSON.parse(r.result);if(!Array.isArray(x.lawyers)||!Array.isArray(x.agreements))throw Error();save({...defaults,...x});render()}catch{alert('ملف غير صالح')} };r.readAsText(f)};
 document.querySelectorAll('#nav [data-page="legaldocs"]').forEach(b=>b.remove());
+ // Wire the legaldocs page into the core renderer: the main render switch has no
+ // legaldocs branch, so route it to this unit's own page renderer (the local
+ // `render` above), exactly like the other page routers earlier in the chain.
+ const priorDocsGlobalRender=window.render;
+ window.render=function(){if(typeof page!=='undefined'&&page==='legaldocs'){render();return;}return priorDocsGlobalRender.apply(this,arguments);};
 })();
 
 
