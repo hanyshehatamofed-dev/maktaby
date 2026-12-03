@@ -1,4 +1,4 @@
-/* MAKTABY PRO 10.10.0 — pure compute worker. No DOM, storage, network, auth or writes. */
+/* MAKTABY PRO 10.11.0 — pure compute worker. No DOM, storage, network, auth or writes. */
 'use strict';
 function normalizeQuery(value){return String(value??'').trim().toLocaleLowerCase('ar');}
 function search(values,query){const q=normalizeQuery(query);const out=[];for(let i=0;i<values.length;i++){if(!q||String(values[i]??'').toLocaleLowerCase('ar').includes(q))out.push(i);}return out;}

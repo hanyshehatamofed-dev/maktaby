@@ -19,7 +19,7 @@ const checks = [
   ['admin can run a visible storage health report without changing data', /showMaktabyStorageDiagnostics/.test(offline) && /recoveryHealthBtn/.test(index) && /recoveryHealthBtn/.test(renderer)],
   ['recovery action is shown only for admin sessions', /recoveryBackupBtn/ .test(renderer) && /isAdmin\(\)\?'inline-block':'none'/.test(renderer)],
   ['service worker shell cache revision refreshed', /__MAKTABY_BUILD_ID__/.test(sw) && /__MAKTABY_PRECACHE__/.test(sw)],
-  ['app version remains 10.10.0 for maintenance-only changes', /Version 10\.10\.0/.test(index) && /"version": "10\.10\.0"/.test(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))],
+  ['app version remains 10.11.0 for maintenance-only changes', /Version 10\.11\.0/.test(index) && /"version": "10\.11\.0"/.test(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))],
 ];
 let passed = 0;
 for (const [name, ok] of checks) { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`); if (ok) passed++; }

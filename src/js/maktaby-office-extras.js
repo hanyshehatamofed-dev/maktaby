@@ -1988,3 +1988,164 @@
   const prev=window.openForm;
   if(typeof prev==='function')window.openForm=function(t){const r=prev.apply(this,arguments);if(t==='task')setTimeout(()=>{try{render()}catch(e){}},80);return r};
 })();
+
+// v10.10 office accounts: expense insights (admin only, computed in the browser from loaded data; nothing is sent anywhere).
+;(function(){
+  if(window.__mkExpenseInsights)return;window.__mkExpenseInsights=true;
+  const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const N=v=>Number(v)||0;
+  const money=v=>Math.round(v).toLocaleString('en-US');
+  const mkey=d=>String(d||'').slice(0,7);
+  const shift=(m,k)=>{const [y,mo]=m.split('-').map(Number);const d=new Date(y,mo-1+k,1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')};
+  function items(){
+    const a=(db.transactions||[]).filter(x=>x.kind==='منصرف').map(x=>({d:String(x.date||''),amt:N(x.amount),cat:String(x.category||'أخرى').trim()||'أخرى',title:String(x.title||''),who:String(x.enteredBy||x.employee||'')}));
+    const b=(db.cloudExpenses||[]).filter(x=>x.approvalStatus==='approved').map(x=>({d:String(x.date||''),amt:N(x.amount),cat:String(x.category||'أخرى').trim()||'أخرى',title:String(x.title||''),who:String(x.employee||'')}));
+    return a.concat(b).filter(x=>x.amt>0&&/^\d{4}-\d{2}/.test(x.d));
+  }
+  function analyze(month){
+    const all=items(),prev=shift(month,-1),prev3=[shift(month,-1),shift(month,-2),shift(month,-3)];
+    const inMonth=m=>all.filter(x=>mkey(x.d)===m);
+    const cur=inMonth(month),pm=inMonth(prev);
+    const sum=a=>a.reduce((s,x)=>s+x.amt,0);
+    const tot=sum(cur),ptot=sum(pm),avg3=prev3.reduce((s,m)=>s+sum(inMonth(m)),0)/3;
+    const cats={};cur.forEach(x=>{(cats[x.cat]=cats[x.cat]||{cur:0,prev:0,avg:0}).cur+=x.amt});
+    pm.forEach(x=>{(cats[x.cat]=cats[x.cat]||{cur:0,prev:0,avg:0}).prev+=x.amt});
+    prev3.forEach(m=>inMonth(m).forEach(x=>{(cats[x.cat]=cats[x.cat]||{cur:0,prev:0,avg:0}).avg+=x.amt/3}));
+    const catRows=Object.entries(cats).map(([k,v])=>({k,...v})).sort((a,b)=>b.cur-a.cur);
+    const notes=[];
+    if(ptot>0){const ch=(tot-ptot)/ptot*100;notes.push(`إجمالي المصروفات ${ch>=0?'زاد':'قل'} ${Math.abs(Math.round(ch))}% عن الشهر السابق (${money(ptot)} ← ${money(tot)}).`)}
+    if(avg3>0){const ch=(tot-avg3)/avg3*100;if(Math.abs(ch)>=15)notes.push(`الشهر ${ch>0?'أعلى':'أقل'} ${Math.abs(Math.round(ch))}% من متوسط آخر 3 شهور (${money(avg3)}).`)}
+    catRows.forEach(c=>{if(c.cur>0&&c.avg>0&&c.cur>c.avg*1.3&&c.cur-c.avg>=Math.max(500,tot*0.05))notes.push(`بند «${c.k}» أعلى من المعتاد بنسبة ${Math.round((c.cur-c.avg)/c.avg*100)}% (${money(c.cur)} مقابل متوسط ${money(c.avg)}).`);if(c.cur>0&&c.avg===0&&c.prev===0&&tot>0&&c.cur>=tot*0.1)notes.push(`بند «${c.k}» ظهر لأول مرة هذا الشهر بقيمة ${money(c.cur)}.`)});
+    // unusual single items: compare with the same category's history (last 6 months)
+    const hist=all.filter(x=>mkey(x.d)<month&&mkey(x.d)>=shift(month,-6));
+    const unusual=cur.map(x=>{const h=hist.filter(y=>y.cat===x.cat).map(y=>y.amt);if(h.length<5)return null;const mean=h.reduce((s,v)=>s+v,0)/h.length;const sd=Math.sqrt(h.reduce((s,v)=>s+(v-mean)*(v-mean),0)/h.length);const med=h.slice().sort((a,b)=>a-b)[Math.floor(h.length/2)];if(x.amt>mean+2*sd&&x.amt>=med*3)return {...x,mean};return null}).filter(Boolean).sort((a,b)=>b.amt-a.amt).slice(0,5);
+    const byWho={};cur.forEach(x=>{if(x.who)byWho[x.who]=(byWho[x.who]||0)+x.amt});
+    const who=Object.entries(byWho).sort((a,b)=>b[1]-a[1]).slice(0,5);
+    let forecast=null;const now=new Date(),nowKey=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
+    if(month===nowKey){const [y,mo]=month.split('-').map(Number);const dim=new Date(y,mo,0).getDate(),day=now.getDate();if(day>=5&&tot>0)forecast=Math.round(tot/day*dim)}
+    const income=(db.transactions||[]).filter(x=>x.kind==='وارد'&&mkey(x.date)===month).reduce((s,x)=>s+N(x.amount),0);
+    return {month,tot,ptot,avg3,catRows,notes,unusual,who,forecast,income,count:cur.length};
+  }
+  function html(r){
+    const max=Math.max(1,...r.catRows.map(c=>c.cur));
+    const delta=c=>c.prev>0?(()=>{const d=Math.round((c.cur-c.prev)/c.prev*100);return `<span class="mk-ei-d ${d>0?'up':'down'}">${d>0?'▲':'▼'} ${Math.abs(d)}%</span>`})():'<span class="mk-ei-d">—</span>';
+    return `<div class="mk-ei-cards"><div><b>${money(r.tot)}</b><span>مصروفات ${E(r.month)} (${r.count} حركة)</span></div><div><b>${money(r.ptot)}</b><span>الشهر السابق</span></div><div><b>${money(r.avg3)}</b><span>متوسط آخر 3 شهور</span></div><div><b>${r.forecast==null?'—':money(r.forecast)}</b><span>توقع نهاية الشهر</span></div><div><b>${money(r.income-r.tot)}</b><span>صافي الشهر (وارد − مصروف)</span></div></div>`+
+    `<div class="mk-ei-notes"><h4>ملاحظات</h4>${r.notes.length?'<ul>'+r.notes.map(n=>`<li>${E(n)}</li>`).join('')+'</ul>':'<div class="mk-ei-none">لا توجد ملاحظات غير معتادة هذا الشهر.</div>'}</div>`+
+    `<div class="mk-ei-grid"><div><h4>حسب البند</h4>${r.catRows.length?r.catRows.map(c=>`<div class="mk-ei-row"><span class="mk-ei-k">${E(c.k)}</span><span class="mk-ei-bar"><i style="width:${Math.round(c.cur/max*100)}%"></i></span><b>${money(c.cur)}</b>${delta(c)}</div>`).join(''):'<div class="mk-ei-none">لا توجد مصروفات في هذا الشهر.</div>'}</div>`+
+    `<div><h4>بنود كبيرة على غير المعتاد</h4>${r.unusual.length?'<ul>'+r.unusual.map(x=>`<li><b>${money(x.amt)}</b> ${E(x.cat)}${x.title?' - '+E(x.title):''} <span>(${E(x.d)}، المعتاد ${money(x.mean)})</span></li>`).join('')+'</ul>':'<div class="mk-ei-none">لا يوجد.</div>'}<h4>أعلى الصرف حسب الشخص</h4>${r.who.length?'<ul>'+r.who.map(w=>`<li>${E(w[0])}: <b>${money(w[1])}</b></li>`).join('')+'</ul>':'<div class="mk-ei-none">لا يوجد.</div>'}</div></div>`+
+    `<div class="mk-ei-foot">تحليل داخل التطبيق من البيانات المحمّلة فقط، ولا يُرسل أي شيء لأي خدمة خارجية. المبالغ بنفس عملة المكتب.</div>`;
+  }
+  function inject(){
+    if(typeof page==='undefined'||page!=='officeAccounts'||typeof isAdmin!=='function'||!isAdmin())return;
+    const app=document.getElementById('app');if(!app||document.getElementById('mkExpInsights'))return;
+    const sec=document.createElement('details');sec.id='mkExpInsights';sec.className='panel mk-ei';
+    sec.innerHTML='<summary>📊 تحليل المصروفات (للمدير فقط)</summary><div data-b></div>';
+    let done=false;
+    sec.addEventListener('toggle',()=>{if(sec.open&&!done){done=true;const b=sec.querySelector('[data-b]');try{window.__mkEiLast=analyze(window.officeMonthV54||new Date().toISOString().slice(0,7));b.innerHTML=html(window.__mkEiLast)}catch(e){b.textContent='تعذر بناء التحليل.';console.warn('mk expense insights',e)}}});
+    const head=app.querySelector('.pagehead');(head&&head.after)?head.after(sec):app.prepend(sec);
+  }
+  window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
+  window.__mkAfterRenderExtras.push(function(){try{inject()}catch(e){console.warn('mk expense insights',e)}});
+})();
+// v10.10 AI assist (preview): server-side Gemini via Edge Function "ai-assist". Admin switch default OFF.
+// Sends only aggregate expense numbers, or task text after masking. All AI UI stays hidden if the function is missing.
+;(function(){
+  if(window.__mkAiAssist)return;window.__mkAiAssist=true;
+  const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const AI_FN='smooth-endpoint'; // Edge Function slug (deployed name)
+  let ST=null,stAt=0,stBusy=null;
+  async function call(body){
+    if(typeof sb==='undefined'||!sb.functions)throw new Error('nofn');
+    const r=await sb.functions.invoke(AI_FN,{body});
+    if(r.error){let m='failed';try{const j=await r.error.context.json();m=j.error||m}catch(e){}throw new Error(m)}
+    return r.data||{};
+  }
+  async function status(force){
+    if(!force&&ST&&Date.now()-stAt<60000)return ST;
+    if(stBusy)return stBusy;
+    stBusy=call({action:'status'}).then(s=>{ST=s;stAt=Date.now();return s}).catch(()=>{ST=null;return null}).finally(()=>{stBusy=null});
+    return stBusy;
+  }
+  const MSG={disabled:'الذكاء الاصطناعي متوقف حاليا.',daily_limit:'تم الوصول للحد اليومي. جرب غدا.',provider_busy:'الخدمة مشغولة، جرب بعد دقيقة.',no_key:'مفتاح الخدمة غير مضبوط.',forbidden:'غير مسموح لهذا الحساب.',failed:'تعذر الحصول على رد.',empty:'اكتب نص المهمة أولا.'};
+  const err=e=>MSG[String(e&&e.message)]||MSG.failed;
+  const parse=t=>{try{return JSON.parse(String(t).replace(/^```json|```$/g,'').trim())}catch(e){return null}};
+  // ---- masking (browser side, before anything is sent) ----
+  function maskText(t){
+    let s=String(t||'');
+    const names=[];
+    (db.clients||[]).forEach(c=>{if(c&&c.name)names.push(c.name)});
+    (db.employees||[]).forEach(c=>{if(c&&(c.name||c.fullName))names.push(c.name||c.fullName)});
+    (db.tasks||[]).forEach(c=>{if(c&&c.assignee)names.push(c.assignee)});
+    names.map(n=>String(n).trim()).filter(n=>n.length>=3).sort((a,b)=>b.length-a.length).forEach(n=>{s=s.split(n).join('[اسم]');n.split(/\s+/).filter(p=>p.length>=4).forEach(p=>{s=s.split(p).join('[اسم]')})});
+    s=s.replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g,'[بريد]').replace(/\+?[\d٠-٩][\d٠-٩\s\-\/]{5,}[\d٠-٩]/g,'[رقم]').replace(/[\d٠-٩]{4,}/g,'[رقم]');
+    return s.slice(0,500);
+  }
+  window.__mkAiMask=maskText;
+  // ---- expense panel ----
+  async function expenseBlock(){
+    const sec=document.getElementById('mkExpInsights');if(!sec||sec.querySelector('.mk-ai'))return;
+    if(typeof isAdmin!=='function'||!isAdmin())return;
+    const s=await status();if(!s||!s.canExpenses)return;
+    if(sec.querySelector('.mk-ai'))return;
+    const box=document.createElement('div');box.className='mk-ai';
+    const draw=()=>{
+      box.innerHTML=`<div class="mk-ai-head"><b>🤖 الذكاء الاصطناعي (Gemini)</b><label class="mk-ai-sw"><input type="checkbox" data-sw ${ST.enabled?'checked':''}> <span>${ST.enabled?'مفعّل':'متوقف'}</span></label></div>`+
+      `<div class="mk-ai-note">عند الضغط يُرسل فقط إجماليات البنود (أرقام) بدون أسماء أو موكلين أو أتعاب. المتبقي اليوم: ${ST.remaining} من ${ST.daily_limit}.</div>`+
+      `<button type="button" class="mk-ai-btn" data-go ${ST.enabled&&ST.remaining>0?'':'disabled'}>تحليل بالذكاء الاصطناعي</button><div class="mk-ai-out" data-out></div>`;
+    };
+    draw();
+    box.addEventListener('change',async e=>{if(!e.target.matches('[data-sw]'))return;e.target.disabled=true;try{await call({action:'set_enabled',enabled:e.target.checked});await status(true)}catch(x){alert(err(x))}draw()});
+    box.addEventListener('click',async e=>{
+      if(!e.target.matches('[data-go]'))return;const out=box.querySelector('[data-out]');e.target.disabled=true;out.textContent='جارٍ التحليل...';
+      try{
+        const r=window.__mkEiLast;if(!r){out.textContent='افتح التحليل أولا.';return}
+        const data={month:r.month,total:r.tot,prevTotal:r.ptot,avg3:r.avg3,income:r.income,categories:r.catRows.slice(0,15).map(c=>({name:c.k,cur:Math.round(c.cur),prev:Math.round(c.prev),avg3:Math.round(c.avg)}))};
+        const d=await call({action:'expenses',data});const j=parse(d.result);
+        out.innerHTML=j?`<div class="mk-ai-tag">ملخص آلي بالذكاء الاصطناعي، راجعه قبل الاعتماد عليه</div><p>${E(j.summary)}</p>`+(j.points&&j.points.length?'<ul>'+j.points.map(p=>`<li>${E(p)}</li>`).join('')+'</ul>':'')+(j.watch&&j.watch.length?'<h4>يستحق المراجعة</h4><ul>'+j.watch.map(p=>`<li>${E(p)}</li>`).join('')+'</ul>':''):E(MSG.failed);
+        await status(true);
+      }catch(x){out.textContent=err(x)}
+      draw0();
+    });
+    const draw0=()=>{const b=box.querySelector('[data-go]');if(b)b.disabled=!(ST&&ST.enabled&&ST.remaining>0)};
+    sec.appendChild(box);
+  }
+  // ---- task form ----
+  async function taskBlock(){
+    const form=document.getElementById('formFields');if(!form||typeof formType==='undefined'||formType!=='task')return;
+    if(document.getElementById('mkAiTask'))return;
+    const inp=form.querySelector('[name="task"]');if(!inp)return;
+    const s=await status();if(!s||!s.canTask||!s.enabled)return;
+    if(document.getElementById('mkAiTask'))return;
+    const box=document.createElement('div');box.id='mkAiTask';box.className='mk-ai mk-ai-task';
+    box.innerHTML='<button type="button" class="mk-ai-btn" data-go>✨ اقتراح بالذكاء</button><span class="mk-ai-note">يُرسل نص المهمة بعد حذف الأسماء والأرقام. الاقتراح لا يُحفظ إلا بعد موافقتك.</span><div class="mk-ai-out" data-out></div>';
+    (inp.closest('label,div')||inp).after(box);
+    box.addEventListener('click',async e=>{
+      const out=box.querySelector('[data-out]');
+      if(e.target.matches('[data-apply]')){
+        const j=box._j;if(!j)return;
+        const set=(n,v)=>{const el=form.querySelector('[name="'+n+'"]');if(el&&v!=null&&v!==''){el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))}};
+        if(j.title)set('task',String(j.title).slice(0,200));
+        if(['عادية','متوسطة','عاجلة'].includes(j.priority))set('priority',j.priority);
+        const steps=(j.steps||[]).map((x,i)=>(i+1)+'. '+x).join('\n');
+        const nt=[steps,j.notes].filter(Boolean).join('\n');
+        const n=form.querySelector('[name="notes"]');if(n&&nt&&!n.value)set('notes',nt);
+        out.insertAdjacentHTML('beforeend','<div class="mk-ai-tag">تم وضع الاقتراح في الحقول. اضغط حفظ لو مناسب.</div>');return;
+      }
+      if(!e.target.matches('[data-go]'))return;
+      const text=maskText(inp.value);
+      if(text.trim().length<3){out.textContent=MSG.empty;return}
+      e.target.disabled=true;out.textContent='جارٍ الاقتراح...';
+      try{
+        const d=await call({action:'task',text});const j=parse(d.result);box._j=j;
+        out.innerHTML=j?`<div class="mk-ai-tag">اقتراح آلي، راجعه قبل الاستخدام</div><p><b>${E(j.title||'')}</b> ${j.priority?'('+E(j.priority)+')':''}</p>`+((j.steps||[]).length?'<ul>'+j.steps.map(p=>`<li>${E(p)}</li>`).join('')+'</ul>':'')+(j.notes?`<p>${E(j.notes)}</p>`:'')+'<button type="button" class="mk-ai-btn" data-apply>استخدام الاقتراح</button>':E(MSG.failed);
+        await status(true);
+      }catch(x){out.textContent=err(x)}
+      e.target.disabled=false;
+    });
+  }
+  window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
+  window.__mkAfterRenderExtras.push(function(){try{expenseBlock()}catch(e){}});
+  const prevOpen=window.openForm;
+  if(typeof prevOpen==='function')window.openForm=function(t){const r=prevOpen.apply(this,arguments);if(t==='task')setTimeout(()=>{try{taskBlock()}catch(e){}},200);return r};
+  document.addEventListener('toggle',e=>{if(e.target&&e.target.id==='mkExpInsights')setTimeout(()=>{try{expenseBlock()}catch(x){}},100)},true);
+})();
