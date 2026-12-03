@@ -382,12 +382,44 @@ function renderAnnouncementsV54(){
   <section class="panel v109-ad-list-panel"><div class="v109-ad-list-title"><h3>قائمة الإعلانات</h3><span>${rows.length} إعلان</span></div><div class="v109-ad-table-scroll"><table class="v109-ad-table"><thead><tr><th>#</th><th>الموكل</th><th>رقم الإعلان</th><th>المحكمة</th><th>نوع الإعلان</th><th>المحضر</th><th>تاريخ الإعلان</th><th>الحالة</th><th>إجراءات</th></tr></thead><tbody>${(()=>{let lastCourt=null;return rows.map(({a:r,index},n)=>{const court=String(r.court||'محكمة غير محددة').trim()||'محكمة غير محددة';const heading=court!==lastCourt?`<tr class="v109-ad-court-group"><td colspan="9"><span>⚖ ${esc(court)}</span><small>${rows.filter(x=>(String(x.a.court||'محكمة غير محددة').trim()||'محكمة غير محددة')===court).length} إعلان</small></td></tr>`:'';lastCourt=court;return heading+`<tr class="${index===idx?'selected':''}" onclick="window.announcementSelectedIndex=${index};renderAnnouncementsV54()"><td>${n+1}</td><td>${esc(r.client||'—')}</td><td>${esc(r.number||'—')}</td><td class="v109-ad-court-cell">${esc(r.court||'—')}</td><td>${esc(r.kind||'—')}</td><td>${esc(r.bailiff||'—')}</td><td>${esc(r.deliveryDate||'—')}</td><td><span class="v109-ad-badge ${((r.status||'قيد الإعلان')==='تم الاستلام'?'received':(r.status||'').includes('تم الإعلان')?'done':(r.status||'').includes('بانتظار')?'waiting':(r.status||'').includes('أعيد')?'returned':'pending')}">${esc(r.status||'قيد الإعلان')}</span></td><td><button class="v109-ad-more" type="button" onclick="event.stopPropagation();window.announcementSelectedIndex=${index};renderAnnouncementsV54()">•••</button></td></tr>`;}).join('')})()||`<tr><td colspan="9" class="empty">لا توجد إعلانات قيد المتابعة.</td></tr>`}</tbody></table></div></section>${details}`;
   setV54Page('الإعلانات','announcements');
 }
+window.renderEnumerationsV11=function(){
+  const q=(window.enumerationSearch||'').trim().toLocaleLowerCase('ar');
+  const courtFilter=window.enumerationCourt||'';
+  const UNK='محكمة غير محددة';
+  const courtOf=x=>String(x.court||'').trim()||UNK;
+  const src=db.enumerations||[];
+  const allCourts=[...new Set(src.map(courtOf))].sort((a,b)=>a.localeCompare(b,'ar'));
+  const rows=src.map((x,i)=>({x,i})).filter(({x})=>(!courtFilter||courtOf(x)===courtFilter)&&(!q||[x.accused,x.caseNumber,x.enrollmentNumber,x.court,x.prosecution,x.victim].some(v=>String(v||'').toLocaleLowerCase('ar').includes(q))));
+  rows.sort((a,b)=>courtOf(a.x).localeCompare(courtOf(b.x),'ar')||String(a.x.enrollmentNumber||'').localeCompare(String(b.x.enrollmentNumber||''),'ar',{numeric:true}));
+  const limit=Number(window.enumerationLimit)||300;
+  const shown=rows.slice(0,limit);
+  const counts={};rows.forEach(({x})=>{const c=courtOf(x);counts[c]=(counts[c]||0)+1});
+  const prosec=new Set(src.map(x=>String(x.prosecution||'').trim()).filter(Boolean)).size;
+  const noCourt=src.filter(x=>!String(x.court||'').trim()).length;
+  const canEdit=canManageOffice();
+  const stat=(n,l)=>`<div class="v11-en-stat"><b>${n}</b><span>${l}</span></div>`;
+  let last=null;
+  const body=shown.map(({x,i},n)=>{
+    const c=courtOf(x);
+    const head=c!==last?`<tr class="v109-ad-court-group"><td colspan="9"><span>⚖ ${esc(c)}</span><small>${counts[c]} رقم حصر</small></td></tr>`:'';
+    last=c;
+    const acts=canEdit?`<button class="v11-en-btn" type="button" onclick="editEnumeration(${i})">تعديل</button><button class="v11-en-btn danger" type="button" onclick="deleteEnumerationV10(${i})">حذف</button>`:'—';
+    return head+`<tr><td>${n+1}</td><td><span class="v11-en-no">${esc(x.enrollmentNumber||'—')}</span></td><td class="v11-en-name">${esc(x.accused||'—')}</td><td>${esc(x.caseNumber||'—')}</td><td>${esc(x.prosecution||'—')}</td><td>${esc(x.lastSessionDate||'—')}</td><td>${esc(x.lastQuestionDate||'—')}</td><td>${esc(x.victim||'—')}</td><td class="v11-en-acts">${acts}</td></tr>`;
+  }).join('');
+  const more=rows.length>shown.length?`<div class="v11-en-more"><button class="v11-en-btn" type="button" onclick="window.enumerationLimit=${limit+300};render()">عرض المزيد (${rows.length-shown.length} متبقي)</button></div>`:'';
+  $('#app').innerHTML=`<div class="pagehead"><div><h1>أرقام الحصر</h1><div class="sub">سجل متابعة أرقام الحصر مجمّعة حسب المحكمة، مع النيابة وآخر جلسة وآخر سؤال.</div></div>${canManageOffice()||isLimitedStaff()?'<button class="btn goldbtn" onclick="openForm(\'enumeration\')">+ إضافة رقم حصر</button>':''}</div>
+  <div class="v11-en-stats">${stat(src.length,'إجمالي أرقام الحصر')}${stat(allCourts.filter(c=>c!==UNK).length,'محكمة')}${stat(prosec,'نيابة')}${stat(noCourt,'بدون محكمة محددة')}</div>
+  <div class="toolbar v109-ad-toolbar"><input class="search" type="search" placeholder="بحث بالمتهم أو رقم القضية أو رقم الحصر أو النيابة أو المجني عليه..." value="${esc(window.enumerationSearch||'')}" oninput="window.enumerationSearch=this.value;window.enumerationLimit=300;scheduleSearchRender()"><select class="v11-en-select" onchange="window.enumerationCourt=this.value;window.enumerationLimit=300;render()"><option value="">كل المحاكم</option>${allCourts.map(c=>`<option value="${esc(c)}" ${c===courtFilter?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
+  <section class="panel v109-ad-list-panel"><div class="v109-ad-list-title"><h3>سجل أرقام الحصر</h3><span>${rows.length} رقم حصر</span></div><div class="v11-en-scroll"><table class="v109-ad-table v11-en-table"><thead><tr><th>#</th><th>رقم الحصر</th><th>اسم المتهم</th><th>رقم القضية</th><th>النيابة</th><th>آخر جلسة</th><th>آخر سؤال</th><th>المجني عليه</th><th>إجراءات</th></tr></thead><tbody>${body||'<tr><td colspan="9" class="empty">لا توجد أرقام حصر مطابقة للبحث.</td></tr>'}</tbody></table></div>${more}</section>`;
+  if(typeof setV54Page==='function')setV54Page('أرقام الحصر','enumerations');
+};
 render = function(){
   if(page==='officeAccounts'){renderOfficeAccountsV54();return;}
   if(page==='clientProfile'){renderClientProfileV54();return;}
   if(page==='clients'){renderClientsV54();return;}
   if(page==='accounts'){renderEmployeeExpensesV54();return;}
   if(page==='announcements'){renderAnnouncementsV54();return;}
+  if(page==='enumerations'&&typeof canViewEnumerations==='function'&&canViewEnumerations()){window.renderEnumerationsV11();return;}
   renderV53Original();
   if(page==='approvals'&&canReview()){const pendingExpenses=(db.cloudExpenses||[]).filter(x=>x.approvalStatus==='pending');$('#app').insertAdjacentHTML('beforeend',`<section class="panel" style="margin-top:18px"><h3>طلبات اعتماد مصروفات الشغل (${pendingExpenses.length})</h3>${table(['الموظف','التاريخ','الموكل','البيان','المبلغ','الإجراء'],pendingExpenses.map(x=>`<tr><td>${esc(x.employee||'—')}</td><td>${esc(x.date||'—')}</td><td>${esc(x.client||'—')}</td><td>${esc(x.title||'—')}</td><td>${moneyV54(x.amount)}</td><td><button class="btn light" type="button" data-expense-edit-id="${esc(x.cloudId)}">تعديل</button> <button class="btn goldbtn maktaby-expense-review" type="button" data-expense-review-id="${esc(x.cloudId)}" data-expense-approve="1">اعتماد وخصم</button> <button class="btn light maktaby-expense-review" type="button" data-expense-review-id="${esc(x.cloudId)}" data-expense-approve="0">رفض</button></td></tr>`))}</section>`);}
   const nav=document.getElementById('officeAccountsNav');if(nav)nav.style.display=canManageOffice()?'block':'none';
