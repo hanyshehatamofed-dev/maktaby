@@ -11,7 +11,9 @@ import {
   writeFileSync,
   readdirSync,
   statSync,
-  existsSync
+  existsSync,
+  copyFileSync,
+  mkdirSync
 } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { transformSync } from 'esbuild';
@@ -76,6 +78,12 @@ function generatedServiceWorker() {
     apply: 'build',
 
     writeBundle() {
+      mkdirSync(resolve(outputDir, 'js'), { recursive: true });
+      copyFileSync(
+        resolve(projectRoot, 'src/js/maktaby-compute-worker.js'),
+        resolve(outputDir, 'js/maktaby-compute-worker.js')
+      );
+
       const files = listFiles(outputDir);
 
       const relativeFiles = files.map(file =>
@@ -98,7 +106,8 @@ function generatedServiceWorker() {
       [
         'index.html',
         'track.html',
-        'manifest.json'
+        'manifest.json',
+        'js/maktaby-compute-worker.js'
       ].forEach(addFile);
 
       for (const page of ['index.html', 'track.html']) {
