@@ -11,7 +11,7 @@
   };
   wrap('reviewApproval',(id)=>'approval:'+id);
   wrap('reviewEmployeeExpenseV54',(id)=>'expense:'+id);
-  window.MAKTABY_PRO_VERSION='10.9.1';
+  window.MAKTABY_PRO_VERSION='10.10.0';
 })();
 
 
@@ -88,7 +88,7 @@
    if(x){e.preventDefault();e.stopImmediatePropagation();await reviewExpense(x.dataset.expenseReviewId,x.dataset.expenseApprove==='1',x);}
  },true);
  window.MAKTABY_APPROVALS_V931={refresh:async()=>{await fetchRequests();render()},review};
- window.MAKTABY_PRO_VERSION='10.9.1';
+ window.MAKTABY_PRO_VERSION='10.10.0';
 })();
 
 
