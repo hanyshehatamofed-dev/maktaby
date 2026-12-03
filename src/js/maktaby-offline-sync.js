@@ -200,7 +200,7 @@
     if (!record || !record.data) throw new Error('لا توجد نسخة محلية صالحة للتصدير.');
     const status = await inspectSnapshot();
     if (!status.parsed || (record.checksum && !status.verified)) throw new Error('فشل التحقق من سلامة النسخة المحلية؛ لم يتم تصديرها.');
-    return { format: 'MAKTABY_LOCAL_RECOVERY', formatVersion: 1, appVersion: '10.10.0', createdAt: new Date().toISOString(), snapshot: record, verification: status };
+    return { format: 'MAKTABY_LOCAL_RECOVERY', formatVersion: 1, appVersion: '10.11.0', createdAt: new Date().toISOString(), snapshot: record, verification: status };
   }
   async function storageDiagnostics() {
     const [snapshot, expenses, statePending] = await Promise.all([inspectSnapshot(), all('expenseOutbox'), all('stateOutbox')]);
