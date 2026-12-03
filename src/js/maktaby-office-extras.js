@@ -1915,3 +1915,39 @@
  };
  window.mkRenderHookCount=()=>(window.__mkAfterRenderExtras||[]).length;
 })();
+
+/* ===== Expense approval: jump to client fee-agreement draft (added Dec 3) ===== */
+/* When approving an employee expense fails because the client has no matching fee
+   agreement, reviewEmployeeExpenseV54 sets window.__mkFeeDraftFor and opens the
+   client's profile. This hook switches the profile to the fees tab, opens the
+   «الاتفاق والحسابات» panel and starts the new-agreement draft. One-shot, 60s expiry. */
+;(function(){
+  function tryOpenFeeDraft(attempts){
+    const d=window.__mkFeeDraftFor;
+    if(!d)return;
+    if(Date.now()-(d.at||0)>60000){window.__mkFeeDraftFor=null;return;}
+    if(typeof page==='undefined'||page!=='clientProfile')return;
+    const sel=typeof selectedClientNameV54==='string'?selectedClientNameV54.trim():'';
+    if(sel!==d.name)return;
+    const app=document.getElementById('app');
+    const box=app&&app.querySelector('#feeAccountsV10');
+    const tabs=app&&app.querySelector('#mkClientTabs');
+    if(!box||!tabs){
+      if(attempts>0)setTimeout(()=>tryOpenFeeDraft(attempts-1),300);
+      return;
+    }
+    window.__mkFeeDraftFor=null;
+    const tabBtn=tabs.querySelector('button[data-tab="fees"]');
+    const showFees=()=>{const t=app.querySelector('#mkClientTabs button[data-tab="fees"]');if(t&&app.dataset.mk2cur!=='fees')t.click();const b=app.querySelector('#feeAccountsV10');if(b)b.style.display='block';};
+    if(tabBtn)tabBtn.click();
+    setTimeout(showFees,150);
+    box.style.display='block';
+    const toggle=app.querySelector('[data-open-fee-accounts-v10]');
+    if(toggle){toggle.setAttribute('aria-expanded','true');toggle.textContent='▣ إخفاء الحسابات';}
+    box.scrollIntoView({behavior:'smooth',block:'start'});
+    const c=(typeof db!=='undefined'?(db.clients||[]):[]).find(x=>String(x.name||'').trim()===d.name);
+    if(c&&typeof window.feeV10AddAgreement==='function')setTimeout(()=>window.feeV10AddAgreement('client',c.id||c.name,c.name),400);
+  }
+  window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
+  window.__mkAfterRenderExtras.push(function(){try{tryOpenFeeDraft(12);}catch(e){console.warn('mk fee draft redirect',e)}});
+})();
