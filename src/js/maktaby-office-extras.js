@@ -1707,3 +1707,81 @@
   window.mkSyncPaceStats=function(){return {ticks:stats.ticks,hiddenSkipped:stats.hiddenSkipped,idleSkipped:stats.idleSkipped,approvalSkipped:stats.approvalSkipped,resume:stats.resume,idleMs:cfg.idleMs,idleStride:cfg.idleStride,wired:!!poller,approvals:!!approvals}};
  }catch(e){console.warn('mk sync pace init',e)}
 })();
+
+/* ===== Save safety: a failed save is said out loud, kept on screen, and a cloud refresh cannot silently drop it (added Dec 3) ===== */
+;(function(){
+ const S={pending:false,msg:'',conflict:false,at:0,blocked:0,retries:0};
+ function bar(){
+  let b=document.getElementById('mkSaveFailBar');
+  if(!b){
+   b=document.createElement('div');b.id='mkSaveFailBar';b.setAttribute('dir','rtl');
+   b.style.cssText='position:fixed;left:12px;right:12px;bottom:12px;z-index:2147481950;background:#8a4b00;color:#fff;border-radius:12px;padding:10px 14px;display:none;align-items:center;gap:10px;box-shadow:0 8px 30px #0006;font-size:14px';
+   b.innerHTML='<span style="flex:1" data-msg></span><button type="button" data-retry style="background:#fff;color:#8a4b00;border:0;border-radius:8px;padding:7px 14px;font-weight:700;cursor:pointer">إعادة المحاولة</button><button type="button" data-cloud style="background:transparent;color:#fff;border:1px solid #fff6;border-radius:8px;padding:7px 10px;cursor:pointer">تحميل نسخة السحابة</button>';
+   document.body.appendChild(b);
+   b.querySelector('[data-retry]').addEventListener('click',()=>retry(b));
+   b.querySelector('[data-cloud]').addEventListener('click',()=>loadCloudCopy(b));
+  }
+  return b;
+ }
+ function show(){
+  const b=bar();
+  b.querySelector('[data-msg]').textContent=S.conflict
+   ?'لم يتم حفظ تعديلك: جهاز آخر حفظ تغييرات أحدث. تعديلك ما زال ظاهرًا على الشاشة ولم يُرسل. اختر «إعادة المحاولة» أو «تحميل نسخة السحابة» للتخلي عن تعديلك.'
+   :'لم يتم حفظ تعديلك على السحابة. تعديلك ما زال ظاهرًا على الشاشة ولم يُرسل، والمزامنة موقوفة حتى تحلّ الأمر: «إعادة المحاولة» أو «تحميل نسخة السحابة» للتخلي عن تعديلك.';
+  b.style.display='flex';
+ }
+ function hide(){const b=document.getElementById('mkSaveFailBar');if(b)b.style.display='none'}
+ function clear(){S.pending=false;S.msg='';S.conflict=false;S.at=0;window.__mkAllowReload=false;hide()}
+ function mark(e){
+  const msg=(e&&e.message)||String(e||'');
+  S.pending=true;S.msg=msg;S.conflict=/تعارض|MAKTABY_CONFLICT|40001/i.test(msg);S.at=Date.now();
+  try{show()}catch(_){ }
+ }
+ async function retry(b){
+  const btn=b.querySelector('[data-retry]');if(!btn||btn.disabled)return;
+  btn.disabled=true;btn.textContent='جارٍ الحفظ...';S.retries++;
+  try{
+   if(typeof window.saveCloudState!=='function')throw new Error('دالة الحفظ غير متاحة');
+   await window.saveCloudState();
+   clear();
+  }catch(e){
+   mark(e);
+   try{alert('ما زال الحفظ يفشل: '+((e&&e.message)||e))}catch(_){}
+  }finally{btn.disabled=false;btn.textContent='إعادة المحاولة'}
+ }
+ async function loadCloudCopy(b){
+  const btn=b.querySelector('[data-cloud]');if(!btn||btn.disabled)return;
+  if(!confirm('تحميل نسخة السحابة؟ سيتم التخلي عن تعديلك غير المحفوظ واستبدال الشاشة بأحدث نسخة من السحابة.'))return;
+  btn.disabled=true;btn.textContent='جارٍ التحميل...';
+  try{
+   clear();window.__mkAllowReload=true;
+   if(typeof window.loadCloudState==='function')await window.loadCloudState();
+  }catch(e){
+   mark(e);try{alert('تعذر تحميل نسخة السحابة: '+((e&&e.message)||e))}catch(_){}
+  }finally{btn.disabled=false;btn.textContent='تحميل نسخة السحابة'}
+ }
+ /* 1) every save attempt reports failure to the user instead of failing quietly */
+ try{
+  const oc=window.callAtomicStateSave;
+  if(typeof oc==='function'&&!oc.__mkSaveSafe){
+   const w=async function(){
+    try{const r=await oc.apply(this,arguments);if(S.pending)clear();return r}
+    catch(e){mark(e);throw e}
+   };
+   w.__mkSaveSafe=1;window.callAtomicStateSave=w;
+  }
+ }catch(e){console.warn('mk save safe',e)}
+ /* 2) while an unsaved edit is waiting, a cloud refresh must not replace the screen */
+ try{
+  const ol=window.loadCloudState;
+  if(typeof ol==='function'&&!ol.__mkSaveGuard){
+   const w=async function(){
+    if(S.pending&&!window.__mkAllowReload){S.blocked++;return null}
+    return ol.apply(this,arguments);
+   };
+   w.__mkSaveGuard=1;window.loadCloudState=w;
+  }
+ }catch(e){console.warn('mk save guard',e)}
+ window.mkSaveFailStats=function(){return {pending:S.pending,conflict:S.conflict,at:S.at,blockedReloads:S.blocked,retries:S.retries,msg:S.msg}};
+ window.mkSaveFailClear=clear;
+})();
