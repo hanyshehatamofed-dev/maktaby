@@ -1951,3 +1951,40 @@
   window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
   window.__mkAfterRenderExtras.push(function(){try{tryOpenFeeDraft(12);}catch(e){console.warn('mk fee draft redirect',e)}});
 })();
+
+// v10.10 task form: client details box (read-only summary of the chosen client's cases, announcements and open tasks).
+;(function(){
+  if(window.__mkTaskClientInfo)return;window.__mkTaskClientInfo=true;
+  const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const same=(a,b)=>String(a||'').trim()===String(b||'').trim();
+  function collect(name){
+    const cases=(db.cases||[]).filter(x=>!x.archived&&(same(x.client,name)||(Array.isArray(x.clients)&&x.clients.some(n=>same(n,name)))));
+    const ads=(db.announcements||[]).filter(x=>!x.archived&&!x.delivered&&same(x.client,name));
+    const tasks=(db.tasks||[]).filter(x=>same(x.client,name)&&!['تم التنفيذ','منتهي'].includes(x.status));
+    const archived=(db.caseArchive||[]).filter(x=>same(x.client,name)||(Array.isArray(x.clients)&&x.clients.some(n=>same(n,name))));
+    return {cases,ads,tasks,archived};
+  }
+  function render(){
+    const form=document.getElementById('formFields');if(!form||typeof formType==='undefined'||formType!=='task')return;
+    const inp=form.querySelector('input[name="client"]');if(!inp)return;
+    let box=document.getElementById('mkTaskClientInfo');
+    if(!box){box=document.createElement('div');box.id='mkTaskClientInfo';box.className='mk-tci';inp.closest('label,div')?.after?.(box);if(!box.parentNode)form.appendChild(box);}
+    const name=String(inp.value||'').trim();
+    const known=name&&(db.clients||[]).some(c=>same(c.name,name));
+    if(!known){box.innerHTML='';box.style.display='none';return;}
+    const {cases,ads,tasks,archived}=collect(name);
+    const row=(t,m)=>`<li><b>${E(t)}</b>${m?` <span>${E(m)}</span>`:''}</li>`;
+    const sec=(title,arr,fn)=>`<div class="mk-tci-sec"><h4>${title} <small>${arr.length}</small></h4>${arr.length?`<ul>${arr.slice(0,6).map(fn).join('')}</ul>${arr.length>6?`<div class="mk-tci-more">+ ${arr.length-6} أخرى</div>`:''}`:'<div class="mk-tci-none">لا يوجد</div>'}</div>`;
+    box.style.display='block';
+    box.innerHTML=`<div class="mk-tci-head">بيانات الموكل: ${E(name)}</div>`+
+      sec('القضايا والجلسات',cases,x=>row('دعوى '+(x.number||'—')+(x.caseType?' - '+x.caseType:''),[x.court,x.circuit?('دائرة '+x.circuit):'',x.date?('جلسة '+x.date):''].filter(Boolean).join(' | ')))+
+      sec('قضايا مؤرشفة',archived,x=>row('دعوى '+(x.number||'—')+(x.caseType?' - '+x.caseType:'')+' (مؤرشفة)',[x.court,x.circuit?('دائرة '+x.circuit):'',x.date?('آخر جلسة '+x.date):''].filter(Boolean).join(' | ')))+
+      sec('الإعلانات الجارية',ads,x=>row('إعلان '+(x.number||'—')+(x.kind?' - '+x.kind:''),[x.court,x.status||'قيد الإعلان',x.deliveryDate?('تسليم '+x.deliveryDate):''].filter(Boolean).join(' | ')))+
+      sec('مهام مفتوحة',tasks,x=>row(x.task||'—',[x.status,x.date?('استحقاق '+x.date):''].filter(Boolean).join(' | ')));
+  }
+  let tm=null;const later=()=>{clearTimeout(tm);tm=setTimeout(()=>{try{render()}catch(e){console.warn('mk task client info',e)}},120)};
+  document.addEventListener('input',e=>{if(e.target&&e.target.name==='client'&&e.target.closest&&e.target.closest('#formFields'))later()},true);
+  document.addEventListener('change',e=>{if(e.target&&e.target.name==='client'&&e.target.closest&&e.target.closest('#formFields'))later()},true);
+  const prev=window.openForm;
+  if(typeof prev==='function')window.openForm=function(t){const r=prev.apply(this,arguments);if(t==='task')setTimeout(()=>{try{render()}catch(e){}},80);return r};
+})();
