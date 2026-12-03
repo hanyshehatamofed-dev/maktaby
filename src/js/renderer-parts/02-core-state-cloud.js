@@ -44,7 +44,25 @@ db.walletTransactions=db.walletTransactions||[];db.clientDocuments=db.clientDocu
 // Normalize status without ever mistaking the Excel delivery-to-bailiff date for receipt date.
 db.announcements.forEach(a=>{a.deliveryDate=a.deliveryDate||'';a.receivedDate=a.receivedDate||'';a.status=a.status||(a.receivedDate?'تم الاستلام':'قيد الإعلان');a.delivered=!!a.receivedDate||a.status==='تم الاستلام';});
 localStorage.setItem(STORAGE_KEY,JSON.stringify(db));let cloudStateVersions={office_shared_state:null,employee_shared_state:null,office_financial_state:null};let page='dashboard',formType='',currentUser=null,editingCaseIndex=null,editingEnumerationIndex=null,editingTaskIndex=null,editingAnnouncementIndex=null;const isAdmin=()=>currentUser?.role==='admin';window.MAKTABY_RECOVERY_ADMIN_CHECK=isAdmin;const isOfficeManager=()=>currentUser?.role==='office_manager';const isEmployee=()=>currentUser?.role==='employee';const isLimitedStaff=()=>['mickysamer4@gmail.com','mariamharby712@gmail.com','manal.makrum@gmail.com'].includes(String(currentUser?.email||'').toLowerCase());const canRequestSessions=()=>isLimitedStaff()||isEmployee();const canManageOffice=()=>isAdmin()||isOfficeManager();const canReview=()=>canManageOffice();const canViewEnumerations=()=>canManageOffice()||isLimitedStaff();db.approvalRequests=db.approvalRequests||[];
-async function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify(db));render();if(!currentUser||!canManageOffice())return;try{await saveCloudState({persistLocal:false});setCloudStatus('تم الحفظ والمزامنة');}catch(e){setCloudStatus('تعذر المزامنة: '+(e.message||e));console.error(e);alert('تم الحفظ محليًا، لكن تعذرت المزامنة مع الإنترنت: '+(e.message||e));}}
+// Restore-on-failure: keep the last cloud-confirmed snapshot so a rejected save reverts the screen.
+let mkLastGoodSnapshot=null;
+function mkMarkGoodSnapshot(){try{mkLastGoodSnapshot=JSON.stringify(db);}catch(_){mkLastGoodSnapshot=null;}}
+async function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify(db));render();if(!currentUser||!canManageOffice())return;try{await saveCloudState({persistLocal:false});mkMarkGoodSnapshot();setCloudStatus('تم الحفظ والمزامنة');}catch(e){const mkMsg=String(e&&e.message||e);
+ if(mkMsg.indexOf('تعارض في تحديث البيانات')===0){
+  // Another device saved newer data: the server rejected this change. Revert the screen
+  // to the last cloud-confirmed snapshot, then try a guarded background refresh.
+  if(mkLastGoodSnapshot){try{db=JSON.parse(mkLastGoodSnapshot);localStorage.setItem(STORAGE_KEY,mkLastGoodSnapshot);}catch(_){}}
+  setCloudStatus('تمت استعادة أحدث نسخة محفوظة بعد تعارض الأجهزة');
+  render();
+  alert(mkMsg+' أعدنا شاشتك لآخر نسخة محفوظة؛ أعد تنفيذ تعديلك.');
+  try{await loadCloudState();}catch(_){}
+ }else if(mkMsg.indexOf('فشل الحفظ الذري في قاعدة البيانات')===0){
+  // The server was reached and rejected the write: revert the on-screen value to the last synced state.
+  if(mkLastGoodSnapshot){try{db=JSON.parse(mkLastGoodSnapshot);localStorage.setItem(STORAGE_KEY,mkLastGoodSnapshot);}catch(_){}}
+  setCloudStatus('رفض الخادم الحفظ؛ تمت استعادة القيمة السابقة');
+  render();
+  alert('رفض الخادم حفظ هذا التعديل، فأعدنا القيمة على الشاشة كما كانت قبله. السبب: '+mkMsg);
+ }else{setCloudStatus('تعذر المزامنة: '+mkMsg);console.error(e);alert('تم الحفظ محليًا، لكن تعذرت المزامنة مع الإنترنت: '+mkMsg);}}}
 function setCloudStatus(t){let el=document.getElementById('cloudStatus');if(el)el.textContent=t;}
 function sharedPayload(){return {clients:db.clients||[],cases:db.cases||[],announcements:db.announcements||[],tasks:db.tasks||[],taskArchive:db.taskArchive||[],achievements:db.achievements||[],announcementArchive:db.announcementArchive||[],caseArchive:db.caseArchive||[],clientArchive:db.clientArchive||[],poaArchive:db.poaArchive||[],enumerations:db.enumerations||[],meta:db.meta||{},powerOfAttorneys:db.powerOfAttorneys||[],appealRules:db.appealRules||[],appealCalculations:db.appealCalculations||[],legalHolidays:db.legalHolidays||[]};}
 function employeePayload(){return {clients:(db.clients||[]).map(c=>({name:c.name,phone:c.phone||'',phone2:c.phone2||'',powerOfAttorneyNo:c.powerOfAttorneyNo||'',subject:c.subject||'',fees:'',notes:c.notes||''})),cases:(db.cases||[]).filter(c=>!c.archived).map(c=>({...c,caseId:c.caseId||c.id,result:c.result||c.decision||'',history:Array.isArray(c.history)?c.history:[]})),announcements:(db.announcements||[]).filter(a=>!a.archived).map(a=>({client:a.client,number:a.number,court:a.court,bailiff:a.bailiff,deliveryDate:a.deliveryDate,receivedDate:'',status:a.status||'قيد الإعلان',kind:a.kind,session:a.session})),tasks:db.tasks||[],taskArchive:db.taskArchive||[],achievements:db.achievements||[],enumerations:db.enumerations||[],meta:db.meta||{},powerOfAttorneys:db.powerOfAttorneys||[],appealRules:db.appealRules||[],appealCalculations:db.appealCalculations||[],legalHolidays:db.legalHolidays||[]};}
@@ -178,6 +196,7 @@ async function saveOperationalStateV10(){
  // Keep the same atomic RPC and revision guards, but send only operational state.
  localStorage.setItem(STORAGE_KEY,JSON.stringify(db));
  await callAtomicStateSave({shared:sharedPayload(),employee:employeePayload()});
+ mkMarkGoodSnapshot();
 }
 function mapCloudExpense(x){return {date:x.expense_date,client:x.client_name||'',clientId:x.client_id||null,caseId:x.case_id||null,feeFileId:x.fee_file_id||null,kind:'منصرف',category:x.expense_type,title:x.description,amount:x.amount,employee:x.employee_name||'',employeeId:x.employee_id,enteredBy:x.employee_name||'',notes:x.description,approvalStatus:x.approval_status||'approved',reviewNote:x.review_note||'',cloudId:x.id};}
 
@@ -306,6 +325,7 @@ async function loadCloudState(){
  }else{db.employees=db.employees||[];db.approvalRequests=[];}
  const overdueTasksChanged=syncOverdueSessionDecisionTasksV10();
  localStorage.setItem(STORAGE_KEY,JSON.stringify(db));
+ mkMarkGoodSnapshot();
  if((overdueTasksChanged||__maktabyTaskArchiveMigrationPending)&&canManageOffice()){
    try{await saveOperationalStateV10();__maktabyTaskArchiveMigrationPending=false;setCloudStatus(overdueTasksChanged?'تم إنشاء مهام الجلسات المنتهية ومزامنتها':'تمت مزامنة أرشيف المهام والإنجازات');}
    catch(syncErr){setCloudStatus('بيانات المهام محفوظة محليًا — المزامنة معلقة');console.warn('[MAKTABY overdue session tasks/archive migration]',syncErr);}
