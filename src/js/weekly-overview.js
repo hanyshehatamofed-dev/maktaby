@@ -1,4 +1,4 @@
-/* MAKTABY PRO 10.9.1 — isolated seven-day dashboard overview. */
+/* MAKTABY PRO 10.10.0 — isolated seven-day dashboard overview. */
 (function(g){
  'use strict';
  if(g.MAKTABY_WEEKLY_OVERVIEW_109)return;

@@ -1785,6 +1785,123 @@
  window.mkSaveFailStats=function(){return {pending:S.pending,conflict:S.conflict,at:S.at,blockedReloads:S.blocked,retries:S.retries,msg:S.msg}};
  window.mkSaveFailClear=clear;
 })();
+/* ===== Biometric device lock (WebAuthn platform authenticator): optional per-device lock screen on top of the normal login; password login stays fully intact (added Dec 3) ===== */
+;(function(){
+ const KEY='mkBioLock.v1';
+ const b64u=a=>btoa(String.fromCharCode(...new Uint8Array(a))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+ const unb64u=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+ const readLock=()=>{try{return JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){return null}};
+ const hasSession=()=>{try{return Object.keys(localStorage).some(k=>k.startsWith('sb-')&&k.endsWith('-auth-token'))}catch(e){return false}};
+ async function supported(){
+  if(!window.PublicKeyCredential||!navigator.credentials)return false;
+  try{return !!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())}catch(e){return false}
+ }
+ window.mkBioLockSupported=supported;
+ window.mkBioLockEnabled=()=>!!readLock();
+ window.mkBioLockEnable=async function(){
+  if(typeof currentUser==='undefined'||!currentUser)return alert('سجّل الدخول أولًا.');
+  if(!(await supported()))return alert('هذا الجهاز أو المتصفح لا يدعم الدخول بالبصمة أو الوجه.');
+  try{
+   const cred=await navigator.credentials.create({publicKey:{
+    challenge:crypto.getRandomValues(new Uint8Array(32)),
+    rp:{name:'MAKTABY PRO 10'},
+    user:{id:new TextEncoder().encode(String(currentUser.id)),name:String(currentUser.email||currentUser.name),displayName:String(currentUser.name||'')},
+    pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],
+    authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required'},
+    timeout:60000}});
+   if(!cred)return;
+   localStorage.setItem(KEY,JSON.stringify({credId:b64u(cred.rawId),uid:currentUser.id,name:currentUser.name,at:Date.now()}));
+   paintBtn();alert('تم تفعيل قفل البصمة على هذا الجهاز. عند الفتح القادم سيُطلب إثبات الهوية.\nملاحظة: كلمة السر تبقى متاحة دائمًا.');
+  }catch(e){if(e&&e.name==='NotAllowedError')return;alert('تعذر تفعيل البصمة: '+(e&&e.message||e))}
+ };
+ window.mkBioLockDisable=function(){
+  if(!readLock())return;
+  if(!confirm('إلغاء قفل البصمة على هذا الجهاز؟'))return;
+  localStorage.removeItem(KEY);paintBtn();
+ };
+ function paintBtn(){
+  const b=document.getElementById('mkBioLockBtn');if(b){b.textContent=readLock()?'🔓 إلغاء البصمة':'🔒 قفل بالبصمة';b.onclick=()=>{readLock()?window.mkBioLockDisable():window.mkBioLockEnable()}}
+  const on=!!readLock();let bn=document.getElementById('mkBioBanner');
+  if(page==='dashboard'&&(typeof currentUser!=='undefined'&&currentUser)){
+   const app=document.getElementById('app');
+   if(app&&!bn){bn=document.createElement('button');bn.id='mkBioBanner';bn.type='button';app.prepend(bn)}
+  }
+  if(bn){
+   bn.style.cssText='display:block;width:100%;margin:0 0 12px;padding:14px;border:0;border-radius:12px;font:inherit;font-size:17px;font-weight:800;cursor:pointer;text-align:center;'+(on?'background:#e9f3ed;color:#17623b;border:1px solid #bcd8c6':'background:linear-gradient(90deg,#c49a45,#dcb36a);color:#14283f;box-shadow:0 4px 14px #c49a4540');
+   bn.textContent=on?'🔓 قفل البصمة مفعّل على هذا الجهاز — اضغط للإلغاء':'🔒 فعّل الدخول بالبصمة على هذا الجهاز — اضغط هنا';
+   bn.onclick=()=>{readLock()?window.mkBioLockDisable():window.mkBioLockEnable()};
+  }
+ }
+ async function unlock(st,errEl){
+  try{
+   const asrt=await navigator.credentials.get({publicKey:{
+    challenge:crypto.getRandomValues(new Uint8Array(32)),
+    allowCredentials:[{type:'public-key',id:unb64u(st.credId)}],
+    userVerification:'required',timeout:60000}});
+   if(asrt&&asrt.id===st.credId){document.getElementById('mkBioLock')?.remove();return}
+   if(errEl)errEl.textContent='لم يتم التحقق. حاول مرة أخرى.';
+  }catch(e){if(e&&e.name==='NotAllowedError'){if(errEl)errEl.textContent='أُلغيت المحاولة. اضغط «افتح بالبصمة» للمحاولة من جديد.'}else if(errEl)errEl.textContent='تعذر التحقق: '+(e&&e.message||e)}
+ }
+ function showLock(st){
+  if(document.getElementById('mkBioLock'))return;
+  const ov=document.createElement('div');ov.id='mkBioLock';
+  ov.style.cssText='position:fixed;inset:0;z-index:100900;background:#10233b;color:#fff;display:flex;align-items:center;justify-content:center;direction:rtl';
+  ov.innerHTML=`<div style="text-align:center;max-width:340px;padding:20px">
+   <div style="font-size:22px;font-weight:800">MAKTABY <span style="color:#c49a45">PRO</span> 10</div>
+   <div style="font-size:44px;margin:18px 0 6px">🔒</div>
+   <div style="font-size:19px;font-weight:700">البرنامج مقفول على هذا الجهاز</div>
+   <div style="font-size:14px;color:#c8d4e4;margin-top:6px">${st.name?('الحساب: '+String(st.name).replace(/[&<>"]/g,'')+' — '):''}أثبت هويتك بالبصمة أو الوجه للمتابعة</div>
+   <button id="mkBioUnlockBtn" type="button" style="margin-top:18px;width:100%;padding:15px;font-size:18px;font-weight:800;border:0;border-radius:12px;background:#c49a45;color:#14283f;cursor:pointer">افتح بالبصمة</button>
+   <div id="mkBioErr" style="min-height:20px;font-size:13px;color:#ffb3ab;margin-top:8px"></div>
+   <button id="mkBioPassBtn" type="button" style="margin-top:8px;background:none;border:0;color:#9fb4cc;font-size:14px;text-decoration:underline;cursor:pointer">الدخول بكلمة السر بدلًا من ذلك</button>
+  </div>`;
+  (document.body||document.documentElement).appendChild(ov);
+  ov.querySelector('#mkBioUnlockBtn').onclick=()=>unlock(st,ov.querySelector('#mkBioErr'));
+  ov.querySelector('#mkBioPassBtn').onclick=async()=>{
+   ov.querySelector('#mkBioErr').textContent='جارٍ تحويلك لشاشة الدخول...';
+   try{if(window.sb&&sb.auth)await sb.auth.signOut()}catch(e){}
+   try{localStorage.removeItem(KEY)}catch(e){}
+   location.reload();
+  };
+ }
+ try{const st=readLock();if(st&&hasSession())showLock(st)}catch(e){}
+ window.__mkAfterRenderExtras=(window.__mkAfterRenderExtras||[]);window.__mkAfterRenderExtras.push(function(){
+  try{
+   if(typeof currentUser==='undefined'||!currentUser)return;
+   const tools=document.querySelector('.top-tools');if(!tools)return;
+   if(!document.getElementById('mkBioLockBtn')){const b=document.createElement('button');b.id='mkBioLockBtn';b.type='button';b.className='btn light';tools.insertBefore(b,tools.querySelector('#userBadge')||null)}
+   paintBtn();
+  }catch(e){console.warn('mk biolock btn',e)}
+ });
+ window.mkBioLockStats=()=>({enabled:!!readLock(),session:hasSession()});
+ // Login-screen discovery: explain where the fingerprint lives, before and after enabling.
+ function paintLoginHint(){
+  const ls=document.getElementById('loginScreen');if(!ls||getComputedStyle(ls).display==='none')return;
+  if(document.getElementById('mkBioLoginHint'))return;
+  const d=document.createElement('div');d.id='mkBioLoginHint';
+  d.style.cssText='margin-top:10px;font-size:13px;color:#8a94a3;text-align:center;line-height:1.8';
+  d.textContent=readLock()
+   ?'🔒 قفل البصمة مفعّل على هذا الجهاز — سجّل دخولك بكلمة السر هذه المرة، وسيعمل القفل تلقائيًا عند الفتح القادم.'
+   :'💡 بعد تسجيل الدخول يمكنك تفعيل «قفل البصمة» من الزر 🔒 أعلى الشاشة — فيطلب البرنامج بصمتك عند كل فتح.';
+  ls.appendChild(d);
+ }
+ try{paintLoginHint();new MutationObserver(()=>paintLoginHint()).observe(document.getElementById('loginScreen')||document.body,{attributes:true,attributeFilter:['style','class'],subtree:false})}catch(e){}
+ // Lock vs full logout: when the lock is enabled, خروج offers "lock only" (session stays, fingerprint reopens) or full sign-out (password next time).
+ try{
+  const plainLogout=window.logout;
+  if(typeof plainLogout==='function'&&!plainLogout.__mkBio){
+   const wrapped=async function(){
+    if(readLock()&&hasSession()){
+     if(!confirm('قفل البصمة مفعّل.\n\nاضغط «موافق» للخروج الكامل (ستحتاج كلمة السر في الدخول القادم)،\nأو «إلغاء» للقفل فقط بالبصمة مع بقاء جلستك على هذا الجهاز.')){const st=readLock();if(st)showLock(st);return;}
+     try{localStorage.removeItem(KEY)}catch(e){}
+    }
+    return plainLogout.apply(this,arguments);
+   };
+   wrapped.__mkBio=1;window.logout=wrapped;
+  }
+ }catch(e){}
+})();
+
 /* ===== Render chain slimming (item 9): one dispatcher runs all extras post-render
    hooks in their original file order, replacing twelve nested render wrappers. */
 ;(function(){

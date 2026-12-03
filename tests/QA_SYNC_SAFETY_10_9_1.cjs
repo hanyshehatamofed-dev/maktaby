@@ -1,5 +1,5 @@
 'use strict';
-// Static safety regression checks for the 10.9.1 sync/offline layer.
+// Static safety regression checks for the 10.10.0 sync/offline layer.
 // These checks do not replace live Supabase, browser, or multi-user tests.
 const fs = require('fs');
 const path = require('path');

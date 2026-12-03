@@ -7,7 +7,7 @@ const css=fs.readFileSync(path.join(root,'css/case-timeline.css'),'utf8');
 const appCss=fs.readFileSync(path.join(root,'css/app.css'),'utf8');
 const sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
 let passed=0,total=0;function check(name,fn){total++;let ok=false;try{ok=!!fn()}catch(e){}if(ok)passed++;console.log((ok?'PASS ':'FAIL ')+name)}
-check('product version remains 10.9.1',()=>html.includes('10.9.1'));
+check('product version remains 10.10.0',()=>html.includes('10.10.0'));
 check('timeline module is lazy-loaded from the current index',()=>html.includes('js/maktaby-case-timeline.js')&&html.includes('css/case-timeline.css'));
 check('timeline entry point exists for active and archived cases',()=>renderer.includes('openCaseTimeline109(${selectedIndex})')&&renderer.includes('openCaseTimeline109(${i},true)'));
 check('timeline still renders announcements, session history, documents, tasks, judgment and execution',()=>['announcementRows','c.history','sessionDocuments','clientDocuments','taskRows','judgmentSessionDate','executionDate'].every(x=>timeline.includes(x)));

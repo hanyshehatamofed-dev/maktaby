@@ -3,7 +3,7 @@
  * Node/Electron APIs are intentionally unavailable in this file.
  */
 
-window.MAKTABY_PRO_VERSION='10.9.1';
+window.MAKTABY_PRO_VERSION='10.10.0';
 window.MAKTABY_BUILD_ID='MAKTABY_PRO_10_WINDOWS_PARITY_20261112_R1';
 
 /* ===== Legacy UI segment 01 (preserved order) ===== */

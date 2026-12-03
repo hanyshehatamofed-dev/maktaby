@@ -29,5 +29,5 @@ assert.ok(fs.existsSync(path.join(root, 'public/_headers')));
 assert.ok(fs.existsSync(path.join(root, 'public/_redirects')));
 assert.ok(fs.existsSync(path.join(root, 'public/manifest.json')));
 assert.ok(fs.existsSync(path.join(root, 'tests')) && fs.existsSync(path.join(root, 'docs')));
-assert.equal(pkg.version, '10.9.1');
+assert.equal(pkg.version, '10.10.0');
 console.log('MAKTABY build architecture QA: 15/15 passed');

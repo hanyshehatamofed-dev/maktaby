@@ -3,7 +3,7 @@
  * Node/Electron APIs are intentionally unavailable in this file.
  */
 
-window.MAKTABY_PRO_VERSION='10.9.1';
+window.MAKTABY_PRO_VERSION='10.10.0';
 window.MAKTABY_BUILD_ID='MAKTABY_PRO_10_WINDOWS_PARITY_20261112_R1';
 
 /* ===== Legacy UI segment 01 (preserved order) ===== */
@@ -2442,7 +2442,7 @@ window.purgeArchivedRecordV87=async(type,i)=>{if(!canManageOffice())return;const
   };
   wrap('reviewApproval',(id)=>'approval:'+id);
   wrap('reviewEmployeeExpenseV54',(id)=>'expense:'+id);
-  window.MAKTABY_PRO_VERSION='10.9.1';
+  window.MAKTABY_PRO_VERSION='10.10.0';
 })();
 
 
@@ -2519,7 +2519,7 @@ window.purgeArchivedRecordV87=async(type,i)=>{if(!canManageOffice())return;const
    if(x){e.preventDefault();e.stopImmediatePropagation();await reviewExpense(x.dataset.expenseReviewId,x.dataset.expenseApprove==='1',x);}
  },true);
  window.MAKTABY_APPROVALS_V931={refresh:async()=>{await fetchRequests();render()},review};
- window.MAKTABY_PRO_VERSION='10.9.1';
+ window.MAKTABY_PRO_VERSION='10.10.0';
 })();
 
 
