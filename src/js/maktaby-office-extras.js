@@ -1961,7 +1961,8 @@
     const cases=(db.cases||[]).filter(x=>!x.archived&&(same(x.client,name)||(Array.isArray(x.clients)&&x.clients.some(n=>same(n,name)))));
     const ads=(db.announcements||[]).filter(x=>!x.archived&&!x.delivered&&same(x.client,name));
     const tasks=(db.tasks||[]).filter(x=>same(x.client,name)&&!['تم التنفيذ','منتهي'].includes(x.status));
-    return {cases,ads,tasks};
+    const archived=(db.caseArchive||[]).filter(x=>same(x.client,name)||(Array.isArray(x.clients)&&x.clients.some(n=>same(n,name))));
+    return {cases,ads,tasks,archived};
   }
   function render(){
     const form=document.getElementById('formFields');if(!form||typeof formType==='undefined'||formType!=='task')return;
@@ -1971,12 +1972,13 @@
     const name=String(inp.value||'').trim();
     const known=name&&(db.clients||[]).some(c=>same(c.name,name));
     if(!known){box.innerHTML='';box.style.display='none';return;}
-    const {cases,ads,tasks}=collect(name);
+    const {cases,ads,tasks,archived}=collect(name);
     const row=(t,m)=>`<li><b>${E(t)}</b>${m?` <span>${E(m)}</span>`:''}</li>`;
     const sec=(title,arr,fn)=>`<div class="mk-tci-sec"><h4>${title} <small>${arr.length}</small></h4>${arr.length?`<ul>${arr.slice(0,6).map(fn).join('')}</ul>${arr.length>6?`<div class="mk-tci-more">+ ${arr.length-6} أخرى</div>`:''}`:'<div class="mk-tci-none">لا يوجد</div>'}</div>`;
     box.style.display='block';
     box.innerHTML=`<div class="mk-tci-head">بيانات الموكل: ${E(name)}</div>`+
       sec('القضايا والجلسات',cases,x=>row('دعوى '+(x.number||'—')+(x.caseType?' - '+x.caseType:''),[x.court,x.circuit?('دائرة '+x.circuit):'',x.date?('جلسة '+x.date):''].filter(Boolean).join(' | ')))+
+      sec('قضايا مؤرشفة',archived,x=>row('دعوى '+(x.number||'—')+(x.caseType?' - '+x.caseType:'')+' (مؤرشفة)',[x.court,x.circuit?('دائرة '+x.circuit):'',x.date?('آخر جلسة '+x.date):''].filter(Boolean).join(' | ')))+
       sec('الإعلانات الجارية',ads,x=>row('إعلان '+(x.number||'—')+(x.kind?' - '+x.kind:''),[x.court,x.status||'قيد الإعلان',x.deliveryDate?('تسليم '+x.deliveryDate):''].filter(Boolean).join(' | ')))+
       sec('مهام مفتوحة',tasks,x=>row(x.task||'—',[x.status,x.date?('استحقاق '+x.date):''].filter(Boolean).join(' | ')));
   }
