@@ -199,3 +199,13 @@ body{font-family:"Segoe UI",Tahoma,"Noto Sans Arabic",Arial,sans-serif}
 .mk-ei-d{font-size:12px;color:#7a8aa3;font-weight:700}.mk-ei-d.up{color:#b42318}.mk-ei-d.down{color:#087443}
 .mk-ei-none{font-size:12px;color:#7a8aa3}.mk-ei-foot{margin-top:10px;font-size:11px;color:#7a8aa3}
 @media(max-width:800px){.mk-ei-cards{grid-template-columns:repeat(2,1fr)}.mk-ei-grid{grid-template-columns:1fr}}
+/* AI assist (preview) */
+.mk-ai{margin:12px 0;padding:10px 12px;border:1px dashed #b9c4d6;border-radius:10px;background:#f7f9fc}
+.mk-ai-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+.mk-ai-sw{display:flex;align-items:center;gap:6px;font-size:13px}
+.mk-ai-note{font-size:12px;color:#5b6678;margin:4px 0}
+.mk-ai-btn{padding:7px 14px;border:0;border-radius:8px;background:#2b5fd9;color:#fff;cursor:pointer;font-family:inherit}
+.mk-ai-btn[disabled]{opacity:.5;cursor:not-allowed}
+.mk-ai-out{margin-top:8px;font-size:14px;line-height:1.7}
+.mk-ai-out ul{margin:4px 0;padding-inline-start:20px}
+.mk-ai-tag{display:inline-block;font-size:11px;background:#fff3cd;color:#7a5b00;border-radius:6px;padding:2px 8px;margin-bottom:4px}
