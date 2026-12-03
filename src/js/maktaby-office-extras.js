@@ -1866,6 +1866,32 @@
   }catch(e){console.warn('mk biolock btn',e)}
  });
  window.mkBioLockStats=()=>({enabled:!!readLock(),session:hasSession()});
+ // Login-screen discovery: explain where the fingerprint lives, before and after enabling.
+ function paintLoginHint(){
+  const ls=document.getElementById('loginScreen');if(!ls||getComputedStyle(ls).display==='none')return;
+  if(document.getElementById('mkBioLoginHint'))return;
+  const d=document.createElement('div');d.id='mkBioLoginHint';
+  d.style.cssText='margin-top:10px;font-size:13px;color:#8a94a3;text-align:center;line-height:1.8';
+  d.textContent=readLock()
+   ?'🔒 قفل البصمة مفعّل على هذا الجهاز — سجّل دخولك بكلمة السر هذه المرة، وسيعمل القفل تلقائيًا عند الفتح القادم.'
+   :'💡 بعد تسجيل الدخول يمكنك تفعيل «قفل البصمة» من الزر 🔒 أعلى الشاشة — فيطلب البرنامج بصمتك عند كل فتح.';
+  ls.appendChild(d);
+ }
+ try{paintLoginHint();new MutationObserver(()=>paintLoginHint()).observe(document.getElementById('loginScreen')||document.body,{attributes:true,attributeFilter:['style','class'],subtree:false})}catch(e){}
+ // Lock vs full logout: when the lock is enabled, خروج offers "lock only" (session stays, fingerprint reopens) or full sign-out (password next time).
+ try{
+  const plainLogout=window.logout;
+  if(typeof plainLogout==='function'&&!plainLogout.__mkBio){
+   const wrapped=async function(){
+    if(readLock()&&hasSession()){
+     if(!confirm('قفل البصمة مفعّل.\n\nاضغط «موافق» للخروج الكامل (ستحتاج كلمة السر في الدخول القادم)،\nأو «إلغاء» للقفل فقط بالبصمة مع بقاء جلستك على هذا الجهاز.')){const st=readLock();if(st)showLock(st);return;}
+     try{localStorage.removeItem(KEY)}catch(e){}
+    }
+    return plainLogout.apply(this,arguments);
+   };
+   wrapped.__mkBio=1;window.logout=wrapped;
+  }
+ }catch(e){}
 })();
 
 /* ===== Render chain slimming (item 9): one dispatcher runs all extras post-render
