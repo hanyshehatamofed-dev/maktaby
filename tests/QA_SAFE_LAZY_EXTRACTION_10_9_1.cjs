@@ -6,7 +6,7 @@ const sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
 const modPath=path.join(root,'js/maktaby-legal-calculator.js');
 const mod=fs.readFileSync(modPath,'utf8');
 const checks=[];const check=(name,ok)=>checks.push({name,ok:!!ok});
-check('calculator implementation extracted from main renderer',!renderer.includes('MAKTABY PRO 10.9.1 — Egyptian Legal & Fee Calculator'));
+check('calculator implementation extracted from main renderer',!renderer.includes('MAKTABY PRO 10.10.0 — Egyptian Legal & Fee Calculator'));
 check('main renderer is smaller after extraction',fs.statSync(path.join(root,'js/renderer.js')).size<569746);
 check('calculator module retains duplicate-load guard',mod.includes('__MAKTABY_EG_LEGAL_CALC_1091'));
 check('calculator module retains local-only storage notice',mod.includes('لم تُرحّل إلى حسابات الموكل أو السحابة'));
