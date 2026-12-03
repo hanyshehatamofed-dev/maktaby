@@ -122,7 +122,7 @@
     let parsed=null, operationId='';
     const analyze=async()=>{
       status.textContent='جارٍ تحليل الأمر في الخلفية…';
-      try{parsed=await requestVoiceParse(transcript.value,caseRow);}catch(error){status.textContent='تعذر تشغيل التحليل بالخلفية: '+(error.message||error)+'. افتح النظام من رابط HTTPS ثم أعد المحاولة.';return;}
+      try{parsed=await requestVoiceParse(transcript.value,caseRow);}catch(error){status.textContent='تعذر تشغيل التحليل بالخلفية: '+(error.message||error)+'. حدّث الصفحة ثم أعد المحاولة، وإن تكرر الخطأ راجع الإنترنت لديك.';return;}
       if(parsed.error){planHost.innerHTML=`<div role="alert" style="padding:10px;border-radius:9px;background:#fff2f0;color:#9b2c2c">${escV(parsed.error)}</div>`;return;}
       const clients=parsed.clientNames;
       const balance=voiceWalletBalance(currentUser?.id);
@@ -202,17 +202,29 @@
       alert('اكتملت الإجراءات التي أمكن حفظها. راجع سجل الجلسة والمهام. المصروف — إن وُجد — ما زال معلقًا حتى اعتماد الإدارة.');
     }
     panel.querySelector('#mkVoiceAnalyze109').onclick=analyze;
+    let voiceRec=null,voiceStopRequested=false,voiceFinalText='',voiceBaseText='';
+    const stopVoiceListen=()=>{voiceStopRequested=true;try{voiceRec&&voiceRec.stop();}catch(_){}};
+    panel.querySelector('#mkVoiceClose109').addEventListener('click',stopVoiceListen);
     panel.querySelector('#mkVoiceListen109').onclick=()=>{
       const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
       if(!SR){status.textContent='التعرف الصوتي غير مدعوم هنا؛ اكتب الأمر في المربع ثم اضغط تحليل الأمر.';transcript.focus();return;}
+      if(voiceRec){stopVoiceListen();return;}
       try{
-        const rec=new SR();rec.lang='ar-EG';rec.continuous=false;rec.interimResults=true;rec.maxAlternatives=1;
-        panel.querySelector('#mkVoiceListen109').disabled=true;status.textContent='جارٍ الاستماع…';let finalText='';
-        rec.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const part=e.results[i][0]?.transcript||'';if(e.results[i].isFinal)finalText+=part+' ';else interim+=part;}transcript.value=(finalText+interim).trim().slice(0,1200);};
-        rec.onerror=e=>{status.textContent='تعذر التعرف الصوتي: '+(e.error||'خطأ')+'. يمكنك كتابة الأمر يدويًا.';};
-        rec.onend=()=>{panel.querySelector('#mkVoiceListen109').disabled=false;status.textContent=transcript.value.trim()?'انتهى الاستماع؛ راجع النص ثم حلله.':'لم يتم التقاط كلام واضح؛ حاول مرة أخرى أو اكتب الأمر.';};
-        rec.start();
-      }catch(error){panel.querySelector('#mkVoiceListen109').disabled=false;status.textContent='تعذر بدء الميكروفون: '+(error?.message||error);}
+        voiceStopRequested=false;voiceFinalText='';voiceBaseText=transcript.value.trim();
+        const rec=new SR();rec.lang='ar-EG';rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=1;
+        const listenBtn=panel.querySelector('#mkVoiceListen109');
+        rec.onresult=e=>{let interim='';for(let i=e.resultIndex;i<e.results.length;i++){const part=e.results[i][0]?.transcript||'';if(e.results[i].isFinal)voiceFinalText+=part+' ';else interim+=part;}transcript.value=((voiceBaseText?voiceBaseText+' ':'')+voiceFinalText+interim).trim().slice(0,1200);};
+        rec.onerror=e=>{
+          if(e&&(e.error==='not-allowed'||e.error==='service-not-allowed'||e.error==='audio-capture')){voiceStopRequested=true;try{rec.stop();}catch(_){}status.textContent='تعذر الوصول للميكروفون ('+(e.error)+'). اسمح للميكروفون من إعدادات المتصفح أو اكتب الأمر يدويًا.';return;}
+          if(e&&e.error&&e.error!=='no-speech'&&e.error!=='aborted')status.textContent='تعذر التعرف الصوتي مؤقتًا: '+e.error+'. ما زال الاستماع مستمرًا؛ تكلم أو اضغط إيقاف.';
+        };
+        rec.onend=()=>{
+          if(!voiceStopRequested&&voiceRec===rec){try{rec.start();return;}catch(_){}}
+          if(voiceRec===rec){voiceRec=null;listenBtn.disabled=false;listenBtn.innerHTML='🎙️ ابدأ الاستماع';status.textContent=voiceFinalText.trim()||transcript.value.trim()?'انتهى الاستماع؛ راجع النص ثم حلله.':'لم يتم التقاط كلام واضح؛ حاول مرة أخرى أو اكتب الأمر.';}
+        };
+        voiceRec=rec;rec.start();
+        listenBtn.disabled=false;listenBtn.innerHTML='⏹️ إيقاف الاستماع';status.textContent='جارٍ الاستماع… تكلم براحتك ثم اضغط «إيقاف الاستماع».';
+      }catch(error){voiceRec=null;panel.querySelector('#mkVoiceListen109').disabled=false;status.textContent='تعذر بدء الميكروفون: '+(error?.message||error);}
     };
     panel.querySelector('#mkVoiceAnalyze109').onclick=analyze;
     panel.scrollIntoView({behavior:'smooth',block:'nearest'});
