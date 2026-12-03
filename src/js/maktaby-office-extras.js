@@ -2052,10 +2052,11 @@
 ;(function(){
   if(window.__mkAiAssist)return;window.__mkAiAssist=true;
   const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const AI_FN='smooth-endpoint'; // Edge Function slug (deployed name)
   let ST=null,stAt=0,stBusy=null;
   async function call(body){
     if(typeof sb==='undefined'||!sb.functions)throw new Error('nofn');
-    const r=await sb.functions.invoke('ai-assist',{body});
+    const r=await sb.functions.invoke(AI_FN,{body});
     if(r.error){let m='failed';try{const j=await r.error.context.json();m=j.error||m}catch(e){}throw new Error(m)}
     return r.data||{};
   }
