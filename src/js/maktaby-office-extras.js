@@ -1645,6 +1645,69 @@
  window.mkBoardStats=()=>groups().map(g=>({name:g.name,open:g.open.length,done:g.done.length}));
 })();
 
+/* ===== Sync cost: the fallback poll sleeps in a background tab, backs off while the user is idle, and catches up the moment the tab is looked at again (added Dec 3) ===== */
+;(function(){
+ try{
+  const si=window.setInterval,prevGate=window.mkSyncGate;
+  if(!si||si.__mkSyncPace)return;
+  const cfg=window.mkSyncCfg||(window.mkSyncCfg={});
+  if(cfg.idleMs==null)cfg.idleMs=45000;
+  if(cfg.idleStride==null)cfg.idleStride=4;
+  if(cfg.approvalIdleStride==null)cfg.approvalIdleStride=2;
+  if(cfg.resumeJitterMs==null)cfg.resumeJitterMs=1500;
+  const stats={ticks:0,hiddenSkipped:0,idleSkipped:0,resume:0,approvalSkipped:0};
+  let lastTouch=Date.now(),poller=null,approvals=null,lastResume=0;
+  const now=()=>Date.now();
+  const isIdle=()=>now()-lastTouch>=(cfg.idleMs||45000);
+  function touch(){
+   const was=now()-lastTouch;
+   lastTouch=now();
+   if(was>=(cfg.idleMs||45000))resumeSoon();
+  }
+  function resumeSoon(){
+   if(now()-lastResume<4000)return;
+   lastResume=now();stats.resume++;
+   setTimeout(()=>{try{if(!document.hidden&&typeof approvals==='function')approvals()}catch(e){}},Math.random()*(cfg.resumeJitterMs||1500));
+  }
+  ['pointerdown','mousedown','keydown','wheel','touchstart','mousemove','scroll'].forEach(ev=>{try{document.addEventListener(ev,touch,{passive:true,capture:true})}catch(e){}});
+  try{document.addEventListener('visibilitychange',()=>{if(!document.hidden){lastTouch=now();resumeSoon()}},false)}catch(e){}
+  const w=function(fn,ms){
+   let f=fn;
+   try{
+    const src=typeof fn==='function'?String(fn):'';
+    if(ms===15000&&src.indexOf('15-second-fallback')>=0){
+     poller=fn;
+     f=function(){
+      stats.ticks++;
+      try{
+       if(document.hidden){stats.hiddenSkipped++;return}
+       if(!currentUser)return fn.apply(this,arguments);
+       if(window.__maktabyCloudRefreshPending){stats.idleSkipped++;return}
+       if(isIdle()&&stats.ticks%(cfg.idleStride||4)!==0){stats.idleSkipped++;return}
+      }catch(e){}
+      return fn.apply(this,arguments);
+     };
+     if(typeof prevGate==='function')f=prevGate(f);
+    }else if(ms===20000&&src.indexOf('refreshApprovalRequests')>=0){
+     approvals=fn;let n=0;
+     f=function(){
+      n++;
+      try{
+       if(document.hidden){stats.approvalSkipped++;return}
+       if(isIdle()&&n%(cfg.approvalIdleStride||2)!==0){stats.approvalSkipped++;return}
+      }catch(e){}
+      return fn.apply(this,arguments);
+     };
+    }
+   }catch(e){console.warn('mk sync pace',e)}
+   const rest=Array.prototype.slice.call(arguments,2);
+   return si.apply(this,[f,ms].concat(rest));
+  };
+  w.__mkSyncPace=1;window.setInterval=w;
+  window.mkSyncPaceStats=function(){return {ticks:stats.ticks,hiddenSkipped:stats.hiddenSkipped,idleSkipped:stats.idleSkipped,approvalSkipped:stats.approvalSkipped,resume:stats.resume,idleMs:cfg.idleMs,idleStride:cfg.idleStride,wired:!!poller,approvals:!!approvals}};
+ }catch(e){console.warn('mk sync pace init',e)}
+})();
+
 /* ===== Save safety: a failed save is said out loud, kept on screen, and a cloud refresh cannot silently drop it (added Dec 3) ===== */
 ;(function(){
  const S={pending:false,msg:'',conflict:false,at:0,blocked:0,retries:0};
