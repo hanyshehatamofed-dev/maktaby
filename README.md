@@ -22,3 +22,5 @@ npm run qa
 
 ## آخر تحديث معماري
 راجع `docs/ARCHITECTURE_STAGE_2_LAZY_FEATURES_AR.md` لتفاصيل فصل CRM وتقارير الإنجازات والاختبارات وحدود البناء في هذه البيئة.
+
+<!-- preview-redeploy-nudge 2026-12-03T14:13Z -->
