@@ -6,7 +6,7 @@ const sw=fs.readFileSync(path.join(srcDir,'sw.js'),'utf8');
 const rendererPath=path.join(srcDir,'js','renderer.js');
 const src=fs.readFileSync(rendererPath,'utf8');
 const checks=[];const check=(name,fn)=>{try{if(!fn())throw new Error('assertion failed');checks.push({name,ok:true});}catch(e){checks.push({name,ok:false,error:e.message});}};
-check('product version remains 10.9.1',()=>html.includes('content="10.9.1"')&&src.includes("window.MAKTABY_PRO_VERSION='10.9.1'"));
+check('product version remains 10.10.0',()=>html.includes('content="10.10.0"')&&src.includes("window.MAKTABY_PRO_VERSION='10.10.0'"));
 check('new build id and cache revision are wired',()=>sw.includes('__MAKTABY_BUILD_ID__')&&sw.includes('__MAKTABY_PRECACHE__')&&html.includes('type="module"'));
 check('task archive lifecycle is isolated and loaded before renderer',()=>fs.existsSync(path.join(root,'src/js/maktaby-task-archive.js'))&&html.indexOf("loadScript('js/maktaby-task-archive.js')")<html.indexOf("loadScript('js/renderer.js')"));
 check('shared state includes task archive and achievements',()=>/function sharedPayload\(\)\{return \{[\s\S]*?taskArchive:db\.taskArchive\|\|\[\],[\s\S]*?achievements:db\.achievements\|\|\[\]/.test(src));
