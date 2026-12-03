@@ -61,7 +61,7 @@
   const q=window.taskSearch?('البحث: '+window.taskSearch):'';
   printDoc(folder?'مهام '+groups[0].name:'قائمة المهام',groups,q);
  };
- const __r=render;render=function(){const r=__r.apply(this,arguments);try{decorate()}catch(e){console.warn('mk task decorate',e)}return r};
+ window.__mkAfterRenderExtras=(window.__mkAfterRenderExtras||[]);window.__mkAfterRenderExtras.push(function(){try{decorate()}catch(e){console.warn('mk task decorate',e)}});
  try{decorate()}catch(_){}
 })();
 
@@ -191,7 +191,7 @@
   let done=false;sec.addEventListener('toggle',()=>{if(sec.open&&!done){done=true;try{fill(sec.querySelector('[data-b]'),name)}catch(e){sec.querySelector('[data-b]').textContent='تعذر بناء الخط الزمني.';console.warn(e)}}});
   (tabs||head).after(sec);
  }
- const __r=render;render=function(){const r=__r.apply(this,arguments);try{inject()}catch(e){console.warn('mk timeline',e)}return r};
+ window.__mkAfterRenderExtras=(window.__mkAfterRenderExtras||[]);window.__mkAfterRenderExtras.push(function(){try{inject()}catch(e){console.warn('mk timeline',e)}});
  try{const ap=document.getElementById('app');if(ap)new MutationObserver(()=>{try{inject()}catch(e){}}).observe(ap,{childList:true})}catch(_){}
  try{const sp=sharedPayload;sharedPayload=function(){const p=sp.apply(this,arguments);p.clientTimeline=Array.isArray(db.clientTimeline)?db.clientTimeline:[];return p}}catch(e){console.warn('mk timeline payload',e)}
  window.mkClientTimeline=build;
@@ -332,7 +332,7 @@
   sel.onchange=sync;sync();
   inp.type='hidden';inp.after(sel);
  }
- const __r=render;render=function(){const r=__r.apply(this,arguments);try{inject()}catch(e){console.warn('mk mine',e)}return r};
+ window.__mkAfterRenderExtras=(window.__mkAfterRenderExtras||[]);window.__mkAfterRenderExtras.push(function(){try{inject()}catch(e){console.warn('mk mine',e)}});
  try{let q=null;new MutationObserver(()=>{if(q)return;q=setTimeout(()=>{q=null;try{inject()}catch(e){window.__mkErr=String(e)}try{picker()}catch(e){window.__mkErr2=String(e)}},120)}).observe(document.body,{childList:true,subtree:true})}catch(_){}
  window.mkMyTasksMatch=isMine;window.mkPickerRun=picker;window.mkStaffGet=()=>staff;
 })();
@@ -415,7 +415,7 @@
   const a=document.getElementById('mkMine')||ws.querySelector('.task-kpis');
   if(a&&ws.contains(a))a.after(box);else ws.prepend(box);
  }
- const __r=render;render=function(){const r=__r.apply(this,arguments);try{inject()}catch(e){console.warn('mk wa',e)}return r};
+ window.__mkAfterRenderExtras=(window.__mkAfterRenderExtras||[]);window.__mkAfterRenderExtras.push(function(){try{inject()}catch(e){console.warn('mk wa',e)}});
  try{let q=null;new MutationObserver(()=>{if(q)return;q=setTimeout(()=>{q=null;try{inject()}catch(e){}},150)}).observe(document.body,{childList:true,subtree:true})}catch(_){}
  window.mkWaMessage=message;window.mkWaNormPhone=normPhone;
 })();
@@ -464,7 +464,7 @@
   try{const r=await sb.from('crm_leads').select('lead_status');if(!r.error&&Array.isArray(r.data)){cache=r.data.filter(x=>!['تم التعاقد','مؤرشف'].includes(x.lead_status)).length;at=Date.now()}}catch(_){}
   busy=false;patch();
  }
- try{const prior=render;render=function(){const r=prior.apply(this,arguments);try{if(page==='dashboard'&&isMgr()&&typeof crmState==='undefined'){patch();load()}}catch(_){}return r}}catch(_){}
+ try{window.__mkAfterRenderExtras=(window.__mkAfterRenderExtras||[]);window.__mkAfterRenderExtras.push(function(){try{if(page==='dashboard'&&isMgr()&&typeof crmState==='undefined'){patch();load()}}catch(_){}})}catch(_){}
 })();
 
 /* ===== Faster tab switching: long tables (clients, POA register) draw the first rows, rest on demand (added Nov 29) ===== */
@@ -496,7 +496,7 @@
    td.append(b);tr.append(td);tb.append(tr);
   }catch(e){console.warn('mk trim',e)}
  }
- try{const prior=render;render=function(){const r=prior.apply(this,arguments);if(typeof page!=='undefined'&&page==='poa')trim();return r}}catch(_){}
+ try{window.__mkAfterRenderExtras=(window.__mkAfterRenderExtras||[]);window.__mkAfterRenderExtras.push(function(){if(typeof page!=='undefined'&&page==='poa')trim()})}catch(_){}
  try{if(typeof renderClientsV54==='function'){const o=renderClientsV54;renderClientsV54=async function(){const r=await o.apply(this,arguments);if(page==='clients')trim();return r}}}catch(_){}
  window.mkTrimLongTable=trim;
 })();
@@ -748,7 +748,7 @@
   secs[0].parentNode.insertBefore(bar,secs[0]);
   show(active);
  }
- const prior=render;render=function(){const r=prior.apply(this,arguments);try{tabify()}catch(e){console.warn('mk accounts tabs',e)}return r};
+ window.__mkAfterRenderExtras=(window.__mkAfterRenderExtras||[]);window.__mkAfterRenderExtras.push(function(){try{tabify()}catch(e){console.warn('mk accounts tabs',e)}});
  window.mkAccTabify=tabify;
 })();
 
@@ -1009,7 +1009,7 @@
    });
   }catch(e){}
  }
- try{const prior=render;render=function(){const r=prior.apply(this,arguments);try{injectButtons()}catch(e){}try{remindCheck(false)}catch(e){}return r}}catch(e){}
+ try{window.__mkAfterRenderExtras=(window.__mkAfterRenderExtras||[]);window.__mkAfterRenderExtras.push(function(){try{injectButtons()}catch(e){}try{remindCheck(false)}catch(e){}})}catch(e){}
  /* offer the calculation right after a case is ended */
  try{const oa=window.archiveCase;if(typeof oa==='function'&&!oa.__mka){const w=function(){const before=(db.caseArchive||[]).length;const r=oa.apply(this,arguments);try{if((db.caseArchive||[]).length>before){const idx=db.caseArchive.length-1;setTimeout(()=>{try{if(confirm('هل تريد حساب مواعيد الطعن (استئناف / نقض) لهذه القضية الآن؟'))openModal(idx)}catch(e){}},60)}}catch(e){}return r};w.__mka=1;window.archiveCase=w}}catch(e){}
  window.mkAppealCaseModal=openModal;window.mkAppealRemindCheck=remindCheck;window.mkAppealMarkFiled=markFiled;
@@ -1278,7 +1278,7 @@
    const f=document.createElement('tfoot');f.appendChild(tr);t.appendChild(f);
   }catch(e){console.warn('mk salaries total',e)}
  }
- const prior=render;render=function(){const r=prior.apply(this,arguments);addTotals();return r};
+ window.__mkAfterRenderExtras=(window.__mkAfterRenderExtras||[]);window.__mkAfterRenderExtras.push(function(){addTotals()});
  window.mkSalaryTotals=addTotals;
 })();
 
@@ -1354,7 +1354,7 @@
    box.appendChild(more);app.appendChild(box);
   }catch(e){console.warn('mk feed',e)}
  }
- const prior=render;render=function(){const r=prior.apply(this,arguments);build();return r};
+ window.__mkAfterRenderExtras=(window.__mkAfterRenderExtras||[]);window.__mkAfterRenderExtras.push(function(){build()});
  try{const a=document.getElementById('app');if(a){let q=null;new MutationObserver(()=>{if(q)return;q=setTimeout(()=>{q=null;try{if(page==='clientProfile'&&!document.getElementById('mkFeed'))build()}catch(e){}},150)}).observe(a,{childList:true})}}catch(e){}
  window.mkClientFeed=build;window.mkClientFeedCollect=collect;
 })();
@@ -1530,7 +1530,7 @@
    });
   }catch(e){console.warn('mk pay cancel',e)}
  }
- const prior=render;render=function(){const r=prior.apply(this,arguments);decorate();return r};
+ window.__mkAfterRenderExtras=(window.__mkAfterRenderExtras||[]);window.__mkAfterRenderExtras.push(function(){decorate()});
 })();
 
 /* ===== Task follow-up board: who finished / who is late, overdue alert, monthly report, tick in "مهامي" (added Dec 3) ===== */
@@ -1641,7 +1641,7 @@
    });
   }catch(e){console.warn('mk ticks',e)}
  }
- const prior=render;render=function(){const r=prior.apply(this,arguments);nav();ticks();setTimeout(alertOnce,1500);return r};
+ window.__mkAfterRenderExtras=(window.__mkAfterRenderExtras||[]);window.__mkAfterRenderExtras.push(function(){nav();ticks();setTimeout(alertOnce,1500)});
  window.mkBoardStats=()=>groups().map(g=>({name:g.name,open:g.open.length,done:g.done.length}));
 })();
 
@@ -1784,4 +1784,17 @@
  }catch(e){console.warn('mk save guard',e)}
  window.mkSaveFailStats=function(){return {pending:S.pending,conflict:S.conflict,at:S.at,blockedReloads:S.blocked,retries:S.retries,msg:S.msg}};
  window.mkSaveFailClear=clear;
+})();
+/* ===== Render chain slimming (item 9): one dispatcher runs all extras post-render
+   hooks in their original file order, replacing twelve nested render wrappers. */
+;(function(){
+ if(window.__mkExtrasRenderDispatch)return;window.__mkExtrasRenderDispatch=true;
+ const prior=render;
+ render=function(){
+  const r=prior.apply(this,arguments);
+  const hooks=window.__mkAfterRenderExtras||[];
+  for(let i=0;i<hooks.length;i++){try{hooks[i]()}catch(e){console.warn('mk afterRender',e)}}
+  return r;
+ };
+ window.mkRenderHookCount=()=>(window.__mkAfterRenderExtras||[]).length;
 })();
