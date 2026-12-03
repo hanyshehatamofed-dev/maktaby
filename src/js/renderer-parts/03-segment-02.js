@@ -181,7 +181,16 @@ async function reviewEmployeeExpenseV54(expenseId,approve){
         // Legacy agreements are stored in the synchronized office state, not in fee_files.
         // Convert only an explicitly matched agreement into a fee_files accounting reference.
         const legacy=(Array.isArray(db.clientFeeAgreements)?db.clientFeeAgreements:[]).filter(a=>!a.deletedAt&&!a.voidedAt&&norm(a.client)===norm(expense.client_name));
-        if(!legacy.length)throw new Error('لم نعثر على اتفاق أتعاب مطابق في ملفات الحسابات أو في الاتفاقات القديمة المتزامنة. راجع اسم الموكل في الاتفاق، ثم افتح «الاتفاق والحسابات» وتأكد من حفظ الاتفاق.');
+        if(!legacy.length){
+        const noAgreementClient=(db.clients||[]).find(c=>expense.client_id&&String(c.id)===String(expense.client_id))||(db.clients||[]).find(c=>norm(c.name)===norm(expense.client_name));
+        if(noAgreementClient){
+          window.__mkFeeDraftFor={name:String(noAgreementClient.name||'').trim(),at:Date.now()};
+          alert('لا يوجد اتفاق أتعاب مطابق لهذا الموكل، لذا لا يمكن اعتماد المصروف الآن. سينقلك البرنامج إلى صفحة الموكل مباشرة لتسجيل الاتفاق، وبعد حفظه أعد اعتماد المصروف.');
+          openClientProfile(noAgreementClient.name);
+          return;
+        }
+        throw new Error('لم نعثر على اتفاق أتعاب مطابق في ملفات الحسابات أو في الاتفاقات القديمة المتزامنة. راجع اسم الموكل في الاتفاق، ثم افتح «الاتفاق والحسابات» وتأكد من حفظ الاتفاق.');
+      }
         let chosenLegacy=legacy[0];
         if(legacy.length>1){const choices=legacy.map((a,i)=>`${i+1}) ${a.description||'اتفاق أتعاب'} — القضية: ${a.caseNumber||'غير محددة'} — المتفق: ${Number(a.total||0)} ج`).join('\n');const answer=prompt('وجدنا أكثر من اتفاق قديم بنفس اسم الموكل. اختر الاتفاق الصحيح قبل الاعتماد:\n'+choices,'1');if(answer===null)return;const n=Number(answer);if(!Number.isInteger(n)||n<1||n>legacy.length)throw new Error('رقم الاتفاق المختار غير صحيح.');chosenLegacy=legacy[n-1];}
         if(!(Number(chosenLegacy.total)>0))throw new Error('الاتفاق القديم لا يحتوي قيمة أتعاب صحيحة؛ راجعه قبل الاعتماد.');
@@ -490,6 +499,5 @@ document.addEventListener('click',function(e){
     if(app)app.innerHTML='<div class="notice">تعذر فتح صفحة الأتعاب: '+esc(String(err&&err.message||err))+'</div>';
   }
 },true);
-
 
 
