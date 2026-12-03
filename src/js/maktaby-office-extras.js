@@ -1820,9 +1820,17 @@
   localStorage.removeItem(KEY);paintBtn();
  };
  function paintBtn(){
-  const b=document.getElementById('mkBioLockBtn');if(!b)return;
-  b.textContent=readLock()?'🔓 إلغاء البصمة':'🔒 قفل بالبصمة';
-  b.onclick=()=>{readLock()?window.mkBioLockDisable():window.mkBioLockEnable()};
+  const b=document.getElementById('mkBioLockBtn');if(b){b.textContent=readLock()?'🔓 إلغاء البصمة':'🔒 قفل بالبصمة';b.onclick=()=>{readLock()?window.mkBioLockDisable():window.mkBioLockEnable()}}
+  const on=!!readLock();let bn=document.getElementById('mkBioBanner');
+  if(page==='dashboard'&&(typeof currentUser!=='undefined'&&currentUser)){
+   const app=document.getElementById('app');
+   if(app&&!bn){bn=document.createElement('button');bn.id='mkBioBanner';bn.type='button';app.prepend(bn)}
+  }
+  if(bn){
+   bn.style.cssText='display:block;width:100%;margin:0 0 12px;padding:14px;border:0;border-radius:12px;font:inherit;font-size:17px;font-weight:800;cursor:pointer;text-align:center;'+(on?'background:#e9f3ed;color:#17623b;border:1px solid #bcd8c6':'background:linear-gradient(90deg,#c49a45,#dcb36a);color:#14283f;box-shadow:0 4px 14px #c49a4540');
+   bn.textContent=on?'🔓 قفل البصمة مفعّل على هذا الجهاز — اضغط للإلغاء':'🔒 فعّل الدخول بالبصمة على هذا الجهاز — اضغط هنا';
+   bn.onclick=()=>{readLock()?window.mkBioLockDisable():window.mkBioLockEnable()};
+  }
  }
  async function unlock(st,errEl){
   try{
