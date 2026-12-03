@@ -1785,6 +1785,118 @@
  window.mkSaveFailStats=function(){return {pending:S.pending,conflict:S.conflict,at:S.at,blockedReloads:S.blocked,retries:S.retries,msg:S.msg}};
  window.mkSaveFailClear=clear;
 })();
+/* ===== Court-day screen: today's sessions in big type with one-tap outcome recording through the existing session pipeline (added Dec 3) ===== */
+;(function(){
+ const X=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const t0=()=>{try{return today()}catch(e){return new Date().toISOString().slice(0,10)}};
+ const canWrite=()=>{try{return canManageOffice()||isEmployee()}catch(e){return false}};
+ const empMode=()=>{try{return isEmployee()}catch(e){return false}};
+ function todays(){
+  const t=t0();
+  return (db.cases||[]).map((c,i)=>({c,i})).filter(x=>x.c&&!x.c.archived&&String(x.c.date||'')===t)
+   .sort((a,b)=>String(a.c.court||'').localeCompare(String(b.c.court||''),'ar')||String(a.c.roll||'').localeCompare(String(b.c.roll||''),'en',{numeric:true})||String(a.c.client||'').localeCompare(String(b.c.client||''),'ar'));
+ }
+ function processed(){
+  const t=t0(),out=[];
+  (db.cases||[]).forEach(c=>{if(!c)return;
+   (Array.isArray(c.history)?c.history:[]).forEach(h=>{if(String(h.savedAt||'')===t)out.push({c,kind:'moved',from:h.date,to:c.date,decision:h.decision,reason:h.reason})});
+   if(String(c.lastDecisionDate||'')===t&&String(c.result||'').trim()&&String(c.date||'')===t)out.push({c,kind:'decision',decision:c.result});
+  });
+  return out;
+ }
+ function sigOf(){
+  return todays().map(x=>x.i+':'+String(x.c.roll||'')+String(x.c.date||'')+String(x.c.result||'')+String(x.c.adjournment||'')).join('|')+'#'+processed().length;
+ }
+ function grabValues(root){
+  const v={};root.querySelectorAll('input[id],textarea[id]').forEach(el=>{v[el.id]=el.value});return v;
+ }
+ function restoreValues(root,v){
+  root.querySelectorAll('input[id],textarea[id]').forEach(el=>{if(v[el.id]!=null)el.value=v[el.id]});
+ }
+ function cardHtml(x){
+  const c=x.c,i=x.i;
+  const opp=(Array.isArray(c.opponents)&&c.opponents.length?c.opponents:[c.opponent]).filter(Boolean).join('، ');
+  const ro=canWrite()?`<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px">
+    <div><label style="font-size:15px;color:#556">رول الجلسة</label><input id="roll_${i}" data-mkcd="1" type="text" maxlength="80" value="${X(c.roll||'')}" style="width:100%;padding:12px;font-size:19px;border:1px solid #cfd6df;border-radius:10px"></div>
+    <div><label style="font-size:15px;color:#556">تاريخ الجلسة الجديدة (عند التأجيل)</label><input id="next_${i}" data-mkcd="1" type="date" style="width:100%;padding:12px;font-size:19px;border:1px solid #cfd6df;border-radius:10px"></div>
+   </div>
+   <label style="font-size:15px;color:#556;display:block;margin-top:10px">قرار الجلسة / المنطوق</label>
+   <textarea id="decision_${i}" data-mkcd="1" rows="2" style="width:100%;padding:12px;font-size:19px;border:1px solid #cfd6df;border-radius:10px;font:inherit" placeholder="اكتب القرار أو المنطوق">${X(c.result||'')}</textarea>
+   <label style="font-size:15px;color:#556;display:block;margin-top:10px">سبب التأجيل</label>
+   <input id="reason_${i}" data-mkcd="1" type="text" value="${X(c.adjournment||'')}" style="width:100%;padding:12px;font-size:19px;border:1px solid #cfd6df;border-radius:10px">
+   <button type="button" class="btn goldbtn" style="width:100%;margin-top:14px;padding:16px;font-size:21px" onclick="mkCourtDaySave(${i})">${empMode()?'إرسال للاعتماد':'حفظ القرار وترحيل الجلسة'}</button>`
+   :'<div style="margin-top:12px;color:#778;font-size:15px">للاطلاع فقط — التسجيل من حساب محامي المكتب أو الإدارة.</div>';
+  return `<section style="background:#fff;border:1px solid #dfe5ec;border-radius:14px;padding:18px;margin-bottom:14px">
+   <div style="font-size:24px;font-weight:700;color:#14283f">${X(c.client||'—')} <span style="color:#8a94a3;font-size:18px">دعوى رقم ${X(c.number||'—')}</span></div>
+   <div style="font-size:18px;color:#374b63;margin-top:4px">${X(c.court||'—')}${c.circuit?' — '+X(c.circuit):''}${c.venue?' · '+X(c.venue):''}</div>
+   <div style="font-size:17px;color:#556;margin-top:4px">${X(c.caseType||'')}${opp?' · الخصم: '+X(opp):''}</div>
+   ${c.action?`<div style="font-size:17px;margin-top:6px"><b>المطلوب:</b> ${X(c.action)}</div>`:''}
+   ${c.adjournment?`<div style="font-size:16px;margin-top:6px;background:#fff8e6;border-radius:8px;padding:8px"><b>سبب التأجيل السابق:</b> ${X(c.adjournment)}</div>`:''}
+   ${ro}</section>`;
+ }
+ function reportRows(){
+  const done=processed(),pend=todays();
+  return {done,pend,rows:done.map(x=>({client:x.c.client,number:x.c.number,court:x.c.court,state:x.kind==='moved'?('أُرحّلت من '+(x.from||'—')+' إلى '+(x.to||'—')):'سُجّل القرار',decision:x.decision||'—',reason:x.reason||'—'}))
+   .concat(pend.map(x=>({client:x.c.client,number:x.c.number,court:x.c.court,state:'لم تُسجَّل بعد',decision:'—',reason:'—'})))};
+ }
+ function reportHtml(){
+  const r=reportRows();
+  const rows=r.rows.map((x,n)=>`<tr${x.state==='لم تُسجَّل بعد'?' style="background:#fff8e6"':''}><td style="border:1px solid #ccd3dc;padding:8px">${n+1}</td><td style="border:1px solid #ccd3dc;padding:8px">${X(x.client||'—')}</td><td style="border:1px solid #ccd3dc;padding:8px">${X(x.number||'—')}</td><td style="border:1px solid #ccd3dc;padding:8px">${X(x.court||'—')}</td><td style="border:1px solid #ccd3dc;padding:8px">${X(x.state)}</td><td style="border:1px solid #ccd3dc;padding:8px">${X(x.decision)}</td><td style="border:1px solid #ccd3dc;padding:8px">${X(x.reason)}</td></tr>`).join('');
+  return `<section style="background:#fff;border:1px solid #dfe5ec;border-radius:14px;padding:18px">
+   <div style="font-size:22px;font-weight:700;color:#14283f;margin-bottom:10px">تقرير ما تم تسجيله اليوم (${r.done.length}) — والمتبقي (${r.pend.length})</div>
+   ${rows?`<table style="width:100%;border-collapse:collapse;font-size:16px"><thead><tr><th style="border:1px solid #ccd3dc;padding:8px;background:#e8edf2">م</th><th style="border:1px solid #ccd3dc;padding:8px;background:#e8edf2">الموكل</th><th style="border:1px solid #ccd3dc;padding:8px;background:#e8edf2">الدعوى</th><th style="border:1px solid #ccd3dc;padding:8px;background:#e8edf2">المحكمة</th><th style="border:1px solid #ccd3dc;padding:8px;background:#e8edf2">الحالة</th><th style="border:1px solid #ccd3dc;padding:8px;background:#e8edf2">القرار</th><th style="border:1px solid #ccd3dc;padding:8px;background:#e8edf2">سبب التأجيل</th></tr></thead><tbody>${rows}</tbody></table>`:'<div class="empty">لا جلسات مسجلة لهذا اليوم.</div>'}
+   <div style="display:flex;gap:10px;margin-top:14px"><button type="button" class="btn goldbtn" style="padding:12px 22px;font-size:18px" onclick="mkCourtDayReportPrint()">🖨 طباعة التقرير</button><button type="button" class="btn light" style="padding:12px 22px;font-size:18px" onclick="mkCourtDayView('list')">عودة للجلسات</button></div></section>`;
+ }
+ function bodyHtml(view){
+  if(view==='report')return reportHtml();
+  const list=todays();
+  return list.length?list.map(cardHtml).join(''):'<div class="empty" style="font-size:20px;padding:30px">لا توجد جلسات مسجلة لهذا اليوم.</div>';
+ }
+ function paint(view){
+  const ov=document.getElementById('mkCourtDay');if(!ov)return;
+  const vals=grabValues(ov);
+  ov._view=view||ov._view||'list';
+  const n=todays().length;
+  ov.innerHTML=`<div style="position:sticky;top:0;z-index:2;background:#14283f;color:#fff;padding:14px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+   <div style="font-size:24px;font-weight:700">⚖️ شاشة يوم المحكمة</div>
+   <div style="font-size:18px">${t0()} · ${n} جلسة اليوم</div>
+   <div style="margin-inline-start:auto;display:flex;gap:8px;flex-wrap:wrap">
+    <button type="button" class="btn light" style="font-size:17px;padding:10px 16px" onclick="mkCourtDayPrint()">🖨 رول اليوم</button>
+    <button type="button" class="btn light" style="font-size:17px;padding:10px 16px" onclick="mkCourtDayView('report')">📋 تقرير اليوم</button>
+    <button type="button" class="btn light" style="font-size:17px;padding:10px 16px" onclick="mkCourtDayClose()">✕ إغلاق</button>
+   </div></div>
+   <div style="padding:16px;max-width:900px;margin:0 auto">${bodyHtml(ov._view)}</div>`;
+  restoreValues(ov,vals);
+ }
+ window.mkCourtDayOpen=function(){
+  if(document.getElementById('mkCourtDay'))return;
+  const ov=document.createElement('div');ov.id='mkCourtDay';
+  ov.style.cssText='position:fixed;inset:0;z-index:10070;background:#f4f6f9;overflow:auto;direction:rtl';
+  ov._sig='';document.body.appendChild(ov);paint('list');ov._sig=sigOf();
+ };
+ window.mkCourtDayClose=function(){document.getElementById('mkCourtDay')?.remove()};
+ window.mkCourtDayView=function(v){paint(v)};
+ window.mkCourtDayPrint=function(){try{printDailyRollV10(t0())}catch(e){alert('تعذرت الطباعة: '+(e&&e.message||e))}};
+ window.mkCourtDayReportPrint=function(){
+  const r=reportRows();
+  const rows=r.rows.map((x,n)=>`<tr><td>${n+1}</td><td>${X(x.client||'—')}</td><td>${X(x.number||'—')}</td><td>${X(x.court||'—')}</td><td>${X(x.state)}</td><td>${X(x.decision)}</td><td>${X(x.reason)}</td></tr>`).join('');
+  const w=window.open('','_blank');if(!w)return alert('اسمح بالنوافذ المنبثقة لطباعة التقرير.');
+  w.document.open();w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تقرير جلسات يوم ${t0()}</title><style>@page{size:A4;margin:12mm}body{font-family:Tahoma,Arial;color:#17283b;line-height:1.7}header{text-align:center;border-bottom:3px solid #c49a45;padding-bottom:10px;margin-bottom:16px}h1{margin:0;color:#14283f}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #ccd3dc;padding:7px;text-align:right;vertical-align:top}th{background:#e8edf2}footer{margin-top:20px;text-align:center;color:#777;font-size:10px}</style></head><body><header><h1>مكتبي للمحاماة</h1><div>تقرير ما تم تسجيله في جلسات يوم ${t0()} — مسجلة: ${r.done.length} · متبقية: ${r.pend.length}</div></header>${rows?`<table><thead><tr><th>م</th><th>الموكل</th><th>رقم الدعوى</th><th>المحكمة</th><th>الحالة</th><th>القرار</th><th>سبب التأجيل</th></tr></thead><tbody>${rows}</tbody></table>`:'<p>لا جلسات مسجلة لهذا اليوم.</p>'}<footer>مكتب هاني شحاتة للمحاماة والاستشارات القانونية</footer><script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close();
+ };
+ window.mkCourtDaySave=function(i){
+  const nx=document.getElementById('next_'+i);
+  if(!nx||!nx.closest('#mkCourtDay')||nx.dataset.mkcd!=='1'){alert('أغلق شاشة يوم المحكمة وسجّل من صفحة القضايا.');return;}
+  try{saveSessionUpdate(i)}catch(e){alert('تعذر الحفظ: '+(e&&e.message||e))}
+ };
+ window.mkCourtDayStats=function(){return {today:todays().length,processed:processed().length}};
+ window.__mkAfterRenderExtras=(window.__mkAfterRenderExtras||[]);window.__mkAfterRenderExtras.push(function(){
+  try{
+   if(page==='dashboard'){const g=document.querySelector('#app .mk-command-action-grid')||document.querySelector('#app .quick-grid');if(g&&!document.getElementById('mkCourtDayTile')){const b=document.createElement('button');b.id='mkCourtDayTile';b.type='button';if(g.classList.contains('quick-grid')){b.className='quick-tile';b.innerHTML='<span>⚖️</span><b>يوم المحكمة</b>'}else b.textContent='⚖ يوم المحكمة';b.onclick=()=>window.mkCourtDayOpen();g.prepend(b)}}
+  }catch(e){console.warn('mk courtday tile',e)}
+  try{const ov=document.getElementById('mkCourtDay');if(ov){const s=sigOf();if(s!==ov._sig){paint();ov._sig=s}}}catch(e){console.warn('mk courtday refresh',e)}
+ });
+})();
+
 /* ===== Render chain slimming (item 9): one dispatcher runs all extras post-render
    hooks in their original file order, replacing twelve nested render wrappers. */
 ;(function(){
