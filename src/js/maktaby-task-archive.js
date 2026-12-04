@@ -1,4 +1,4 @@
-/* MAKTABY PRO 10.12.0 — isolated task completion/archive lifecycle. */
+/* MAKTABY PRO 10.13.0 — isolated task completion/archive lifecycle. */
 (function(g){
  'use strict';
  if(g.MAKTABY_TASK_ARCHIVE_109)return;
