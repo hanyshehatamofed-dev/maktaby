@@ -2191,6 +2191,55 @@
   }
   try{new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)if(n&&n.id==='mkBoard'){setTimeout(()=>{try{mount()}catch(e){}},300);return}}).observe(document.body,{childList:true})}catch(e){}
 })();
+// v10.12 AI case summary (admin and office manager): masked case text is shown first, then sent only after the user confirms. Same switch and daily cap.
+;(function(){
+  if(window.__mkAiCase)return;window.__mkAiCase=true;
+  const d10=v=>String(v||'').slice(0,10);
+  const td=()=>{try{return today()}catch(e){return new Date().toISOString().slice(0,10)}};
+  const ago=d=>{const x=d10(d);if(!/^\d{4}-\d{2}-\d{2}$/.test(x))return null;return Math.round((new Date(td()+'T00:00:00')-new Date(x+'T00:00:00'))/864e5)};
+  function names(c){const a=[];['client','opponent','lawyer','attorney'].forEach(k=>{if(c[k])a.push(c[k])});['clients','opponents'].forEach(k=>{if(Array.isArray(c[k]))c[k].forEach(n=>a.push(n))});return a.map(n=>String(n||'').trim()).filter(n=>n.length>=3)}
+  function mk(c){
+    const A=window.__mkAi;const extra=names(c);
+    const m=t=>{let s=String(t||'');extra.sort((a,b)=>b.length-a.length).forEach(n=>{s=s.split(n).join('[اسم]');n.split(/\s+/).filter(p=>p.length>=4).forEach(p=>{s=s.split(p).join('[اسم]')})});return A.maskText(s).slice(0,200)};
+    const hist=(Array.isArray(c.history)?c.history:[]).slice(-8).map(h=>({daysAgo:ago(h.date),subject:m(h.subject),decision:m(h.decision),reason:m(h.reason)}));
+    return {caseType:String(c.caseType||'').slice(0,30),subject:m(c.subject),status:c.archived?'مؤرشفة':'جارية',currentSessionDaysFromToday:(function(){const a=ago(c.date);return a==null?null:-a})(),currentResult:m(c.result||c.decision),adjournment:m(c.adjournment),notes:m(c.notes),sessionCount:(Array.isArray(c.history)?c.history.length:0),history:hist};
+  }
+  function previewText(d){
+    const L=[];L.push('نوع القضية: '+(d.caseType||'—'));if(d.subject)L.push('الموضوع: '+d.subject);L.push('الحالة: '+d.status+' | عدد الجلسات السابقة: '+d.sessionCount);
+    if(d.currentSessionDaysFromToday!=null)L.push('الجلسة الحالية: '+(d.currentSessionDaysFromToday>=0?'بعد '+d.currentSessionDaysFromToday+' يوم':'منذ '+(-d.currentSessionDaysFromToday)+' يوم'));
+    if(d.currentResult)L.push('القرار: '+d.currentResult);if(d.adjournment)L.push('سبب التأجيل: '+d.adjournment);if(d.notes)L.push('ملاحظات: '+d.notes);
+    d.history.forEach((h,i)=>L.push((i+1)+') '+(h.daysAgo!=null?'منذ '+h.daysAgo+' يوم: ':'')+[h.subject,h.decision,h.reason].filter(Boolean).join(' | ')));
+    return L.join('\n');
+  }
+  async function ask(idx){
+    const A=window.__mkAi;const c=(db.cases||[])[idx];if(!c)return;
+    const old=document.getElementById('mkAiCaseDlg');if(old)old.remove();
+    const d=mk(c);const ov=document.createElement('div');ov.id='mkAiCaseDlg';ov.dir='rtl';ov.className='mk-ai-dlg';
+    ov.innerHTML='<div class="mk-ai-dlg-box"><h3>ملخص القضية بالذكاء الاصطناعي</h3><div class="mk-ai-note">هذا هو النص الوحيد الذي سيُرسل، بعد حذف الأسماء والأرقام المعروفة. راجعه قبل الإرسال. لو ظهر فيه اسم أو رقم، أوقف الإرسال.</div><pre class="mk-ai-pre"></pre><div class="mk-ai-row"><button type="button" class="mk-ai-btn" data-send>إرسال وتلخيص</button> <button type="button" class="btn light" data-close>إغلاق</button></div><div class="mk-ai-out" data-out></div></div>';
+    ov.querySelector('pre').textContent=previewText(d);document.body.appendChild(ov);
+    ov.addEventListener('click',async e=>{
+      if(e.target===ov||e.target.matches('[data-close]')){ov.remove();return}
+      if(!e.target.matches('[data-send]'))return;const out=ov.querySelector('[data-out]');e.target.disabled=true;out.textContent='جارٍ التلخيص...';
+      try{
+        const r=await A.call({action:'case',data:d});const j=A.parse(r.result);const E=A.E;
+        out.innerHTML=j?`<div class="mk-ai-tag">ملخص آلي بالذكاء الاصطناعي، راجعه قبل الاعتماد عليه</div><p><b>${E(j.summary||'')}</b></p>`+(j.timeline&&j.timeline.length?'<h4>مسار القضية</h4><ul>'+j.timeline.map(p=>`<li>${E(p)}</li>`).join('')+'</ul>':'')+(j.next_steps&&j.next_steps.length?'<h4>الخطوات المقترحة</h4><ul>'+j.next_steps.map(p=>`<li>${E(p)}</li>`).join('')+'</ul>':'')+(j.watch&&j.watch.length?'<h4>تنبيهات</h4><ul>'+j.watch.map(p=>`<li>${E(p)}</li>`).join('')+'</ul>':''):E(A.MSG.failed);
+        await A.status(true);
+      }catch(x){const k=String(x&&x.message);out.textContent=A.MSG[k]||(k==='bad_action'?'التحديث على السيرفر لسه ما اتركبش.':A.MSG.failed)}
+      e.target.disabled=false;
+    });
+  }
+  async function inject(){
+    if(typeof page==='undefined'||page!=='cases')return;
+    const A=window.__mkAi;if(!A)return;
+    const box=document.querySelector('.v109-detail-actions');if(!box||box.querySelector('[data-mk-aicase]'))return;
+    const s=await A.status();if(!s||!s.enabled||!s.canTask)return;
+    const b2=document.querySelector('.v109-detail-actions');if(!b2||b2.querySelector('[data-mk-aicase]'))return;
+    const b=document.createElement('button');b.type='button';b.className='btn light';b.dataset.mkAicase='1';b.textContent='🤖 ملخص بالذكاء';
+    b.onclick=()=>ask(Number(window.caseCompactSelectedIndex));b2.appendChild(b);
+  }
+  window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
+  window.__mkAfterRenderExtras.push(function(){try{inject()}catch(e){}});
+})();
 // v10.12 AI general check ("فحص شامل", admin only): findings are computed locally; only aggregate counts can be sent to AI, after the admin sees the exact payload.
 ;(function(){
   if(window.__mkAiAudit)return;window.__mkAiAudit=true;
