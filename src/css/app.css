@@ -209,3 +209,7 @@ body{font-family:"Segoe UI",Tahoma,"Noto Sans Arabic",Arial,sans-serif}
 .mk-ai-out{margin-top:8px;font-size:14px;line-height:1.7}
 .mk-ai-out ul{margin:4px 0;padding-inline-start:20px}
 .mk-ai-tag{display:inline-block;font-size:11px;background:#fff3cd;color:#7a5b00;border-radius:6px;padding:2px 8px;margin-bottom:4px}
+.mk-ai-dlg{position:fixed;inset:0;z-index:9500;background:rgba(15,25,40,.55);display:flex;align-items:center;justify-content:center;padding:14px}
+.mk-ai-dlg-box{background:#fff;border-radius:12px;max-width:640px;width:100%;max-height:90vh;overflow:auto;padding:16px}
+.mk-ai-pre{white-space:pre-wrap;background:#f6f8fb;border:1px solid #dbe3ee;border-radius:8px;padding:10px;font-family:inherit;font-size:13px;line-height:1.7;max-height:240px;overflow:auto}
+.mk-ai-row{display:flex;gap:8px;margin-top:8px}
