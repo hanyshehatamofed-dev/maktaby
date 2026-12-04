@@ -2240,3 +2240,87 @@
   window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
   window.__mkAfterRenderExtras.push(function(){try{inject()}catch(e){}});
 })();
+// v10.12 AI general check ("فحص شامل", admin only): findings are computed locally; only aggregate counts can be sent to AI, after the admin sees the exact payload.
+;(function(){
+  if(window.__mkAiAudit)return;window.__mkAiAudit=true;
+  const d10=v=>String(v||'').slice(0,10);
+  const td=()=>{try{return today()}catch(e){return new Date().toISOString().slice(0,10)}};
+  const done=s=>{try{return taskStatusIsCompletedV10(s)}catch(e){return ['تم التنفيذ','منتهي'].includes(s)}};
+  const blank=v=>!String(v==null?'':v).trim();
+  const daysFrom=d=>{const x=d10(d);if(!/^\d{4}-\d{2}-\d{2}$/.test(x))return null;return Math.round((new Date(td()+'T00:00:00')-new Date(x+'T00:00:00'))/864e5)};
+  // key, Arabic label, severity (3 high .. 1 low), where to look
+  const DEFS={
+    overdueTasks:['مهام متأخرة عن موعدها',3,'متابعة المهام'],
+    dueTodayTasks:['مهام مستحقة اليوم',2,'المهام'],
+    tasksNoAssignee:['مهام مفتوحة بدون مسؤول',2,'المهام'],
+    tasksNoDate:['مهام مفتوحة بدون تاريخ استحقاق',1,'المهام'],
+    pendingDecisionSessions:['جلسات مضت ولم يُسجل قرارها',3,'القضايا والجلسات'],
+    staleCases:['قضايا جارية آخر جلسة لها قبل أكثر من 60 يوما',2,'القضايا والجلسات'],
+    casesNoNumber:['قضايا بدون رقم دعوى',2,'القضايا والجلسات'],
+    casesNoCourt:['قضايا بدون محكمة',1,'القضايا والجلسات'],
+    casesNoDate:['قضايا جارية بدون تاريخ جلسة',2,'القضايا والجلسات'],
+    clientsNoPhone:['موكلون بدون رقم تليفون',2,'العملاء'],
+    clientsNoPoa:['موكلون بدون رقم توكيل',1,'العملاء'],
+    clientsNoFees:['موكلون بدون أتعاب مسجلة',2,'العملاء'],
+    undeliveredAds:['إعلانات لم تُسلّم',2,'الإعلانات'],
+    pendingExpenses:['مصروفات موظفين تنتظر الاعتماد',2,'المصروفات'],
+    pendingApprovals:['طلبات تنتظر الاعتماد',2,'الاعتمادات']
+  };
+  function compute(){
+    const t0=td(),r={};Object.keys(DEFS).forEach(k=>r[k]=0);
+    const tasks=db.tasks||[];
+    tasks.forEach(t=>{if(!t||done(t.status))return;const d=d10(t.date);if(d&&d<t0)r.overdueTasks++;if(d===t0)r.dueTodayTasks++;if(blank(t.assignee)&&blank(t.assigneeId))r.tasksNoAssignee++;if(!d)r.tasksNoDate++});
+    (db.cases||[]).forEach(c=>{if(!c||c.archived)return;
+      let pend=false;try{pend=isPendingDecisionSessionV10(c)}catch(e){}if(pend)r.pendingDecisionSessions++;
+      const a=daysFrom(c.date);if(a!=null&&a>60&&!pend)r.staleCases++;
+      if(blank(c.number))r.casesNoNumber++;if(blank(c.court))r.casesNoCourt++;if(blank(c.date))r.casesNoDate++});
+    (db.clients||[]).forEach(c=>{if(!c)return;if(blank(c.phone)&&blank(c.phone2))r.clientsNoPhone++;if(blank(c.powerOfAttorneyNo))r.clientsNoPoa++;if(blank(c.fees)||Number(c.fees)===0)r.clientsNoFees++});
+    (db.announcements||[]).forEach(a=>{if(a&&!a.archived&&!a.delivered)r.undeliveredAds++});
+    (db.cloudExpenses||[]).forEach(x=>{if(x&&x.approvalStatus==='pending')r.pendingExpenses++});
+    (db.approvalRequests||[]).forEach(x=>{if(x&&x.status==='pending')r.pendingApprovals++});
+    r.totals={openTasks:tasks.filter(t=>t&&!done(t.status)).length,activeCases:(db.cases||[]).filter(c=>c&&!c.archived).length,clients:(db.clients||[]).length};
+    return r;
+  }
+  const rows=r=>Object.keys(DEFS).filter(k=>r[k]>0).sort((a,b)=>DEFS[b][1]-DEFS[a][1]||r[b]-r[a]);
+  function payload(r){const o={};Object.keys(DEFS).forEach(k=>{o[k]=r[k]});o.openTasks=r.totals.openTasks;o.activeCases=r.totals.activeCases;o.clients=r.totals.clients;return o}
+  function html(r){
+    const E=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const ks=rows(r);
+    return `<div class="pagehead" style="display:flex;gap:10px;align-items:center"><h2 style="margin:0;flex:1">🔍 الفحص الشامل</h2><button type="button" class="btn light" data-close>إغلاق</button></div><div class="mk-ai-note">الفحص يتم داخل التطبيق من بياناتك ولا يُرسل منه شيء. ملخص الإجماليات: ${r.totals.activeCases} قضية جارية، ${r.totals.openTasks} مهمة مفتوحة، ${r.totals.clients} موكل.</div>`+
+      (ks.length?'<table style="width:100%"><thead><tr><th>الملاحظة</th><th>العدد</th><th>أين تجدها</th></tr></thead><tbody>'+ks.map(k=>`<tr><td style="${DEFS[k][1]===3?'color:#b3261e;font-weight:800':''}">${E(DEFS[k][0])}</td><td><b>${r[k]}</b></td><td>${E(DEFS[k][2])}</td></tr>`).join('')+'</tbody></table>':'<div class="mk-ai-tag" style="background:#e3f6e8;color:#1b6e3c">لا توجد ملاحظات. البيانات سليمة.</div>')+
+      '<div class="mk-ai-box" data-ai></div>';
+  }
+  async function aiPart(ov,r){
+    const A=window.__mkAi;const slot=ov.querySelector('[data-ai]');if(!A||!slot)return;
+    const s=await A.status();if(!s||!s.canExpenses||!s.enabled)return;
+    const p=payload(r);
+    slot.innerHTML='<div class="mk-ai"><div class="mk-ai-head"><b>🤖 تحليل وتوجيه بالذكاء الاصطناعي</b></div><div class="mk-ai-note">هذا هو النص الوحيد الذي سيُرسل: أعداد فقط، بدون أسماء أو أرقام قضايا أو أتعاب.</div><pre class="mk-ai-pre" style="white-space:pre-wrap;background:#f6f8fb;border:1px solid #dbe3ee;border-radius:8px;padding:10px;font-family:inherit;font-size:13px;line-height:1.7"></pre><button type="button" class="mk-ai-btn" data-go>إرسال وتحليل</button><div class="mk-ai-out" data-out></div></div>';
+    slot.querySelector('pre').textContent=Object.keys(DEFS).map(k=>DEFS[k][0]+': '+p[k]).join('\n')+'\nقضايا جارية: '+p.activeCases+'\nمهام مفتوحة: '+p.openTasks+'\nموكلون: '+p.clients;
+    slot.querySelector('[data-go]').onclick=async e=>{
+      const out=slot.querySelector('[data-out]');e.target.disabled=true;out.textContent='جارٍ التحليل...';
+      try{
+        const d=await A.call({action:'audit',data:p});const j=A.parse(d.result);const E=A.E;
+        out.innerHTML=j?`<div class="mk-ai-tag">تحليل آلي بالذكاء الاصطناعي، راجعه قبل الاعتماد عليه</div><p><b>${E(j.headline||'')}</b></p>`+(j.priorities&&j.priorities.length?'<h4>الأولويات</h4><ol>'+j.priorities.map(x=>`<li><b>${E(x.title||'')}</b>${x.why?' - '+E(x.why):''}${x.action?`<br><small>الإجراء: ${E(x.action)}</small>`:''}</li>`).join('')+'</ol>':'')+(j.quick_wins&&j.quick_wins.length?'<h4>إصلاحات سريعة</h4><ul>'+j.quick_wins.map(x=>`<li>${E(x)}</li>`).join('')+'</ul>':''):E(A.MSG.failed);
+        await A.status(true);
+      }catch(x){const k=String(x&&x.message);out.textContent=A.MSG[k]||(k==='bad_action'?'التحديث على السيرفر لسه ما اتركبش.':A.MSG.failed)}
+      e.target.disabled=false;
+    };
+  }
+  function open(){
+    if(typeof isAdmin!=='function'||!isAdmin())return;
+    let ov=document.getElementById('mkAudit');if(ov)ov.remove();
+    ov=document.createElement('div');ov.id='mkAudit';ov.dir='rtl';ov.style.cssText='position:fixed;inset:0;z-index:9000;background:#f5f6f8;overflow:auto;padding:18px';
+    const r=compute();ov.innerHTML=html(r);document.body.appendChild(ov);
+    ov.addEventListener('click',e=>{if(e.target.matches('[data-close]'))ov.remove()});
+    aiPart(ov,r).catch(()=>{});
+  }
+  window.mkAuditOpen=open;window.__mkAuditCompute=compute;
+  function nav(){
+    try{const n=document.getElementById('nav');if(!n||typeof currentUser==='undefined'||!currentUser)return;
+      let b=n.querySelector('[data-mk="audit"]');
+      if(typeof isAdmin!=='function'||!isAdmin()){if(b)b.remove();return}
+      if(!b){b=document.createElement('button');b.dataset.mk='audit';b.type='button';b.textContent='🔍 فحص شامل';b.onclick=ev=>{ev.stopPropagation();open()};n.appendChild(b)}}catch(e){}
+  }
+  window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
+  window.__mkAfterRenderExtras.push(function(){try{nav()}catch(e){}});
+})();
