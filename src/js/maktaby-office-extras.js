@@ -2324,3 +2324,131 @@
   window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
   window.__mkAfterRenderExtras.push(function(){try{nav()}catch(e){}});
 })();
+// v10.13 AI guide + chat (admin only): the audit tells you what to do next and opens the right screen; an admin chat answers from aggregate counters only.
+;(function(){
+  if(window.__mkAiGuide)return;window.__mkAiGuide=true;
+  const E=v=>String(v==null?'':v).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  const PAGES={tasks:'المهام',cases:'القضايا والجلسات',clients:'العملاء',announcements:'الإعلانات',accounts:'المصروفات',approvals:'الاعتمادات'};
+  const META={
+    overdueTasks:['مهام متأخرة عن موعدها',3,'tasks','راجع كل مهمة متأخرة وحدد موعداً جديداً أو أنهها.'],
+    dueTodayTasks:['مهام مستحقة اليوم',2,'tasks','ابدأ بمهام اليوم قبل نهاية اليوم.'],
+    tasksNoAssignee:['مهام مفتوحة بدون مسؤول',2,'tasks','حدد مسؤولاً لكل مهمة حتى لا تضيع.'],
+    tasksNoDate:['مهام مفتوحة بدون تاريخ استحقاق',1,'tasks','حدد تاريخ استحقاق لكل مهمة.'],
+    pendingDecisionSessions:['جلسات مضت ولم يُسجل قرارها',3,'cases','سجل قرار كل جلسة منتهية ثم تاريخ الجلسة القادمة.'],
+    staleCases:['قضايا جارية آخر جلسة لها قبل أكثر من 60 يوماً',2,'cases','راجع القضايا الساكنة وحدد موقفها.'],
+    casesNoNumber:['قضايا بدون رقم دعوى',2,'cases','أكمل رقم الدعوى لكل قضية.'],
+    casesNoCourt:['قضايا بدون محكمة',1,'cases','أكمل المحكمة لكل قضية.'],
+    casesNoDate:['قضايا جارية بدون تاريخ جلسة',2,'cases','حدد تاريخ الجلسة القادمة لكل قضية جارية.'],
+    clientsNoPhone:['موكلون بدون رقم تليفون',2,'clients','أضف رقم تليفون لكل موكل.'],
+    clientsNoPoa:['موكلون بدون رقم توكيل',1,'clients','أكمل رقم التوكيل.'],
+    clientsNoFees:['موكلون بدون أتعاب مسجلة',2,'clients','سجل الأتعاب المتفق عليها.'],
+    undeliveredAds:['إعلانات لم تُسلّم',2,'announcements','تابع تسليم الإعلانات المسجلة.'],
+    pendingExpenses:['مصروفات موظفين تنتظر الاعتماد',2,'accounts','اعتمد أو ارفض المصروفات المعلقة.'],
+    pendingApprovals:['طلبات تنتظر الاعتماد',2,'approvals','راجع طلبات الاعتماد المعلقة.']
+  };
+  const ST='white-space:pre-wrap;background:#f6f8fb;border:1px solid #dbe3ee;border-radius:8px;padding:10px;font-family:inherit;font-size:13px;line-height:1.7';
+  const BT='border:1px solid #dbe3ee;background:#fff;border-radius:8px;padding:6px 10px;font-family:inherit;cursor:pointer';
+  function compute(){try{return (window.__mkAuditCompute&&window.__mkAuditCompute())||{}}catch(e){return {}}}
+  function findings(){const c=compute();return Object.keys(META).map(k=>({k,label:META[k][0],sev:META[k][1],page:META[k][2],action:META[k][3],n:Number(c[k]||0)})).filter(x=>x.n>0).sort((a,b)=>b.sev-a.sev||b.n-a.n)}
+  function jump(p){try{if(!PAGES[p])return;if(typeof isAdmin==='function'&&!isAdmin())return;page=p;if(typeof render==='function')render();const ov=document.getElementById('mkAudit');if(ov)ov.remove();const ch=document.getElementById('mkAiChat');if(ch)ch.remove()}catch(e){}}
+  function counts(){const c=compute(),o={};Object.keys(META).forEach(k=>o[k]=Number(c[k]||0));return o}
+
+  function html(f){
+    const first=f[0];
+    const head=first?`<div style="background:#fff7e6;border:1px solid #f0d9a8;border-radius:10px;padding:12px;margin:0 0 12px"><b>ابدأ بـ: ${E(first.label)} (${first.n})</b><div style="margin-top:6px">${E(first.action)}</div><button type="button" data-go="${E(first.page)}" style="${BT};margin-top:8px">افتح ${E(PAGES[first.page])}</button></div>`
+      :'<div style="background:#eafaf0;border:1px solid #bfe6cd;border-radius:10px;padding:12px;margin:0 0 12px"><b>لا توجد ملاحظات الآن.</b> كل الأرقام المفحوصة سليمة.</div>';
+    const rows=f.map(x=>`<tr><td>${E(x.label)}</td><td style="text-align:center">${x.n}</td><td>${E(x.action)}</td><td style="text-align:center"><button type="button" data-go="${E(x.page)}" style="${BT}">افتح</button></td></tr>`).join('');
+    return `<div class="pagehead" style="display:flex;gap:10px;align-items:center"><h2 style="margin:0;flex:1">🔍 الفحص الشامل</h2><button type="button" data-close style="border:1px solid #dbe3ee;background:#fff;border-radius:8px;padding:8px 14px;font-family:inherit;cursor:pointer">إغلاق</button></div>
+      <div class="mk-ai-note" style="margin:10px 0;color:#4a5568">الفحص يتم داخل التطبيق من بياناتك، ولا يُرسل منه شيء. ما يُرسل للذكاء الاصطناعي أرقام إجمالية فقط، وبعد ما تشوفها.</div>
+      ${head}
+      ${f.length?`<table style="width:100%;background:#fff;border-collapse:collapse"><thead><tr><th>الملاحظة</th><th>العدد</th><th>الإجراء المقترح</th><th>الانتقال</th></tr></thead><tbody>${rows}</tbody></table>`:''}
+      <div data-ai style="margin-top:14px;background:#fff;border:1px solid #dbe3ee;border-radius:10px;padding:12px"></div>`;
+  }
+
+  function aiPart(ov,f){
+    const slot=ov.querySelector('[data-ai]');if(!slot)return;
+    const payload={action:'audit',data:counts()};
+    slot.innerHTML=`<h3 style="margin:0 0 8px">تحليل وترتيب أولويات</h3><div style="color:#4a5568;font-size:13px;margin-bottom:8px">الأرقام التي ستُرسل (بدون أسماء أو أرقام قضايا أو أتعاب):</div><pre style="${ST}">${E(JSON.stringify(payload))}</pre><button type="button" data-send style="${BT}">إرسال وتحليل</button><div data-out style="margin-top:10px"></div>`;
+    slot.querySelector('[data-send]').onclick=async e=>{
+      const A=window.__mkAi;if(!A)return;
+      const out=slot.querySelector('[data-out]');e.target.disabled=true;out.textContent='جارٍ التحليل...';
+      try{
+        const d=await A.call(payload);const j=A.parse(d.result);const X=A.E;
+        const acts=(j&&Array.isArray(j.actions)?j.actions:[]).filter(a=>a&&PAGES[a.page]).slice(0,4);
+        out.innerHTML=j?`<div class="mk-ai-tag">تحليل آلي، راجعه قبل الاعتماد عليه</div><p><b>${X(j.headline||'')}</b></p>`+(j.priorities&&j.priorities.length?'<h4>الأولويات</h4><ol>'+j.priorities.map(x=>`<li><b>${X(x.title||'')}</b>${x.why?' - '+X(x.why):''}${x.action?`<br><small>الإجراء: ${X(x.action)}</small>`:''}</li>`).join('')+'</ol>':'')+(acts.length?'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'+acts.map(a=>`<button type="button" data-go="${X(a.page)}" style="${BT}">${X(a.label||PAGES[a.page])}</button>`).join('')+'</div>':'')+(j.quick_wins&&j.quick_wins.length?'<h4>إصلاحات سريعة</h4><ul>'+j.quick_wins.map(x=>`<li>${X(x)}</li>`).join('')+'</ul>':''):X(A.MSG.failed);
+        await A.status(true);
+      }catch(x){const k=String(x&&x.message);out.textContent=A.MSG[k]||(k==='bad_action'?'التحديث على السيرفر لسه ما اتركبش.':A.MSG.failed)}
+      e.target.disabled=false;
+    };
+  }
+
+  function open(){
+    if(typeof isAdmin!=='function'||!isAdmin())return;
+    let ov=document.getElementById('mkAudit');if(ov)ov.remove();
+    const f=findings();
+    ov=document.createElement('div');ov.id='mkAudit';ov.dir='rtl';ov.style.cssText='position:fixed;inset:0;z-index:9000;background:#f5f6f8;overflow:auto;padding:18px';
+    ov.innerHTML=html(f);document.body.appendChild(ov);
+    ov.addEventListener('click',e=>{
+      if(e.target.matches('[data-close]')){ov.remove();return}
+      const b=e.target.closest('[data-go]');if(b){jump(b.getAttribute('data-go'))}
+    });
+    aiPart(ov,f);
+  }
+
+  const CHAT=[];
+  function chatHtml(){
+    const msgs=CHAT.map(m=>m.role==='me'
+      ?`<div style="align-self:flex-end;background:#e8f0fe;border-radius:12px;padding:8px 12px;max-width:80%">${E(m.text)}</div>`
+      :`<div style="align-self:flex-start;background:#fff;border:1px solid #dbe3ee;border-radius:12px;padding:8px 12px;max-width:85%"><div style="white-space:pre-wrap">${E(m.text)}</div>${(m.actions&&m.actions.length)?'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">'+m.actions.map(a=>`<button type="button" data-go="${E(a.page)}" style="${BT}">${E(a.label||PAGES[a.page])}</button>`).join('')+'</div>':''}</div>`).join('');
+    return `<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px"><b style="flex:1">💬 اسأل الذكاء</b><button type="button" data-close style="${BT}">إغلاق</button></div>
+      <div style="color:#4a5568;font-size:13px;margin-bottom:8px">يرد من إجماليات البرنامج فقط (أرقام بدون أسماء أو أتعاب). سؤالك والأرقام هي ما يُرسل.</div>
+      <div data-msgs style="display:flex;flex-direction:column;gap:8px;min-height:120px;max-height:52vh;overflow:auto;background:#f5f6f8;border-radius:10px;padding:10px">${msgs||'<div style="color:#8a94a6">اكتب سؤالك: مثلاً «أبدأ بإيه النهارده؟» أو «إيه أكتر حاجة مضيّعاني؟»</div>'}</div>
+      <div style="display:flex;gap:8px;margin-top:10px"><input data-q placeholder="اكتب سؤالك..." style="flex:1;border:1px solid #dbe3ee;border-radius:8px;padding:10px;font-family:inherit"><button type="button" data-send style="${BT}">إرسال</button></div>
+      <div data-err style="color:#b42318;font-size:13px;margin-top:6px"></div>`;
+  }
+  function openChat(){
+    if(typeof isAdmin!=='function'||!isAdmin())return;
+    let ov=document.getElementById('mkAiChat');if(ov)ov.remove();
+    ov=document.createElement('div');ov.id='mkAiChat';ov.dir='rtl';ov.style.cssText='position:fixed;inset:0;z-index:9100;background:rgba(15,23,42,.35);display:flex;align-items:flex-end;justify-content:flex-start;padding:16px';
+    const panel=document.createElement('div');panel.style.cssText='background:#fff;border-radius:14px;padding:14px;width:min(520px,96vw);box-shadow:0 12px 40px rgba(0,0,0,.25)';
+    panel.innerHTML=`<div data-body>${chatHtml()}</div>`;ov.appendChild(panel);document.body.appendChild(ov);
+    const send=async()=>{
+      const inp=panel.querySelector('[data-q]');const q=String(inp&&inp.value||'').trim();const err=panel.querySelector('[data-err]');if(err)err.textContent='';
+      if(!q)return;if(q.length>500){if(err)err.textContent='السؤال طويل جداً (500 حرف كحد أقصى).';return}
+      const A=window.__mkAi;if(!A)return;
+      CHAT.push({role:'me',text:q});inp.value='';panel.querySelector('[data-body]').innerHTML=chatHtml();
+      const payload={action:'chat',data:{q:q,...counts()}};
+      try{
+        const d=await A.call(payload);const j=A.parse(d.result);
+        if(!j||!j.answer){CHAT.push({role:'ai',text:A.MSG.failed});}
+        else{const acts=(Array.isArray(j.actions)?j.actions:[]).filter(a=>a&&PAGES[a.page]).slice(0,3).map(a=>({page:a.page,label:a.label||PAGES[a.page]}));CHAT.push({role:'ai',text:String(j.answer),actions:acts})}
+        await A.status(true);
+      }catch(x){const k=String(x&&x.message);CHAT.push({role:'ai',text:A.MSG[k]||(k==='bad_action'?'التحديث على السيرفر لسه ما اتركبش.':A.MSG.failed)})}
+      panel.querySelector('[data-body]').innerHTML=chatHtml();
+      const box=panel.querySelector('[data-msgs]');if(box)box.scrollTop=box.scrollHeight;
+    };
+    ov.addEventListener('click',e=>{
+      if(e.target.matches('[data-close]')||e.target===ov){ov.remove();return}
+      const b=e.target.closest('[data-go]');if(b){jump(b.getAttribute('data-go'));return}
+      if(e.target.closest('[data-send]'))send();
+    });
+    ov.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('[data-q]')){e.preventDefault();send()}});
+  }
+
+  window.mkAuditOpen=open;window.mkAiChatOpen=openChat;
+  window.__mkAiGuideFindings=findings;
+  function bind(){
+    try{
+      const n=document.getElementById('nav');if(!n||typeof currentUser==='undefined'||!currentUser)return;
+      if(typeof isAdmin!=='function'||!isAdmin()){return}
+      let b=n.querySelector('[data-mk="audit"]');
+      if(!b){b=document.createElement('button');b.dataset.mk='audit';b.type='button';b.textContent='🔍 فحص شامل';n.appendChild(b)}
+      b.onclick=ev=>{ev.stopPropagation();open()};
+      let c=n.querySelector('[data-mk="aichat"]');
+      if(!c){c=document.createElement('button');c.dataset.mk='aichat';c.type='button';c.textContent='💬 اسأل الذكاء';n.appendChild(c)}
+      c.onclick=ev=>{ev.stopPropagation();openChat()};
+    }catch(e){}
+  }
+  window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
+  window.__mkAfterRenderExtras.push(function(){try{bind()}catch(e){}});
+})();
