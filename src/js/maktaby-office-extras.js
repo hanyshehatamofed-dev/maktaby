@@ -2081,6 +2081,7 @@
     return s.slice(0,500);
   }
   window.__mkAiMask=maskText;
+  window.__mkAi={call,status,maskText,err,parse,MSG,E};
   // ---- expense panel ----
   async function expenseBlock(){
     const sec=document.getElementById('mkExpInsights');if(!sec||sec.querySelector('.mk-ai'))return;
@@ -2148,4 +2149,45 @@
   const prevOpen=window.openForm;
   if(typeof prevOpen==='function')window.openForm=function(t){const r=prevOpen.apply(this,arguments);if(t==='task')setTimeout(()=>{try{taskBlock()}catch(e){}},200);return r};
   document.addEventListener('toggle',e=>{if(e.target&&e.target.id==='mkExpInsights')setTimeout(()=>{try{expenseBlock()}catch(x){}},100)},true);
+})();
+// v10.11 AI daily brief (admin only): overdue tasks and late sessions, names masked, same switch and daily cap as the other AI features.
+;(function(){
+  if(window.__mkAiBrief)return;window.__mkAiBrief=true;
+  const d10=v=>String(v||'').slice(0,10);
+  const td=()=>{try{return today()}catch(e){return new Date().toISOString().slice(0,10)}};
+  const done=s=>{try{return taskStatusIsCompletedV10(s)}catch(e){return ['تم التنفيذ','منتهي'].includes(s)}};
+  const days=(a,b)=>Math.max(0,Math.round((new Date(b+'T00:00:00')-new Date(a+'T00:00:00'))/864e5));
+  function collect(){
+    const A=window.__mkAi,t0=td();
+    const labels=new Map();const who=n=>{const k=String(n||'').trim();if(!k)return 'غير مسند';if(!labels.has(k))labels.set(k,'موظف '+(labels.size+1));return labels.get(k)};
+    const tasks=(db.tasks||[]).filter(t=>t&&!done(t.status)&&d10(t.date)&&d10(t.date)<t0).sort((a,b)=>d10(a.date)<d10(b.date)?-1:1).slice(0,25)
+      .map(t=>({daysLate:days(d10(t.date),t0),priority:String(t.priority||'').slice(0,10),kind:String(t.kind||'').slice(0,20),assignee:who(t.assignee),text:A.maskText(t.task||'').slice(0,160)}));
+    const allTasksLate=(db.tasks||[]).filter(t=>t&&!done(t.status)&&d10(t.date)&&d10(t.date)<t0).length;
+    let pend=[];try{pend=(db.cases||[]).filter(isPendingDecisionSessionV10)}catch(e){}
+    const sessions=pend.sort((a,b)=>d10(a.date)<d10(b.date)?-1:1).slice(0,25).map(c=>({daysLate:days(d10(c.date),t0),caseType:String(c.caseType||'').slice(0,20)}));
+    const dueToday=(db.tasks||[]).filter(t=>t&&!done(t.status)&&d10(t.date)===t0).length;
+    return {today:t0,overdueTasksTotal:allTasksLate,dueTodayTasks:dueToday,lateSessionsTotal:pend.length,overdueTasks:tasks,lateSessions:sessions};
+  }
+  async function mount(){
+    const ov=document.getElementById('mkBoard');if(!ov||ov.querySelector('.mk-ai-brief'))return;
+    const A=window.__mkAi;if(!A||typeof isAdmin!=='function'||!isAdmin())return;
+    const s=await A.status();if(!s||!s.canExpenses||!s.enabled)return;
+    if(ov.querySelector('.mk-ai-brief'))return;
+    const box=document.createElement('div');box.className='mk-ai mk-ai-brief';
+    box.innerHTML='<div class="mk-ai-head"><b>🤖 الملخص اليومي بالذكاء الاصطناعي</b></div><div class="mk-ai-note">يُرسل أرقام وأعمار التأخير ونص المهام بعد حذف الأسماء والأرقام. الموظفون يظهرون كـ «موظف 1، 2...» والموكلون لا يُرسلون أبدا.</div><button type="button" class="mk-ai-btn" data-go>ملخص اليوم</button><div class="mk-ai-out" data-out></div>';
+    const h=ov.firstElementChild;(h&&h.after)?h.after(box):ov.prepend(box);
+    box.addEventListener('click',async e=>{
+      if(!e.target.matches('[data-go]'))return;const out=box.querySelector('[data-out]');e.target.disabled=true;out.textContent='جارٍ التلخيص...';
+      try{
+        const data=collect();
+        if(!data.overdueTasksTotal&&!data.lateSessionsTotal){out.textContent='لا توجد مهام متأخرة ولا جلسات تنتظر قرارا اليوم.';return}
+        const d=await A.call({action:'brief',data});const j=A.parse(d.result);
+        const E=A.E;
+        out.innerHTML=j?`<div class="mk-ai-tag">ملخص آلي بالذكاء الاصطناعي، راجعه قبل الاعتماد عليه</div><p><b>${E(j.headline||'')}</b></p>`+(j.priorities&&j.priorities.length?'<h4>الأولويات</h4><ul>'+j.priorities.map(p=>`<li>${E(p)}</li>`).join('')+'</ul>':'')+(j.workload&&j.workload.length?'<h4>توزيع التأخير</h4><ul>'+j.workload.map(p=>`<li>${E(p)}</li>`).join('')+'</ul>':'')+(j.suggestions&&j.suggestions.length?'<h4>اقتراحات</h4><ul>'+j.suggestions.map(p=>`<li>${E(p)}</li>`).join('')+'</ul>':''):E(A.MSG.failed);
+        await A.status(true);
+      }catch(x){out.textContent=(window.__mkAi.MSG[String(x&&x.message)]||(String(x&&x.message)==='bad_action'?'التحديث على السيرفر لسه ما اتركبش.':window.__mkAi.MSG.failed))}
+      e.target.disabled=false;
+    });
+  }
+  try{new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)if(n&&n.id==='mkBoard'){setTimeout(()=>{try{mount()}catch(e){}},300);return}}).observe(document.body,{childList:true})}catch(e){}
 })();
