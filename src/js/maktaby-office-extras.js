@@ -2590,10 +2590,21 @@
         b.onclick=function(ev){
           ev.preventDefault();ev.stopPropagation();
           if(!h.show()){try{alert('هذا القسم غير متاح لهذا الحساب.')}catch(e){}return;}
-          try{page=h.tabs()[0][0];render()}catch(e){}
+          openPage(h.tabs()[0][0]);
         };
       });
     }catch(e){}
+  }
+  // Some screens (CRM prospects, pipeline board) are painted by their own module through a click
+  // handler on their original nav button, not by render(). A hub tab presses that button when it
+  // still exists, and only falls back to page+render for screens render() knows about.
+  function openPage(pg){
+    try{
+      const nav=document.getElementById('nav');
+      const b=nav&&nav.querySelector('[data-page="'+pg+'"]');
+      if(b){b.click();return true}
+    }catch(e){}
+    try{page=pg;render();return true}catch(e){return false}
   }
   function tabStrip(){
     try{
@@ -2607,7 +2618,7 @@
       h.tabs().forEach(function(t){
         const b=document.createElement('button');b.type='button';
         b.style.cssText=(t[0]===cur?BTNA:BTN);b.textContent=t[1];
-        b.onclick=function(ev){ev.stopPropagation();try{page=t[0];render()}catch(e){}};
+        b.onclick=function(ev){ev.stopPropagation();openPage(t[0])};
         row.appendChild(b);
       });
       app.insertBefore(row,app.firstChild);
