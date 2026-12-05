@@ -2452,3 +2452,320 @@
   window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
   window.__mkAfterRenderExtras.push(function(){try{bind()}catch(e){}});
 })();
+// v10.13 finance doors: one money home (حسابات المكتب) with clear doors, and income has a single entry point.
+;(function(){
+  if(window.__mkFinDoors)return;window.__mkFinDoors=true;
+  const isAdm=()=>{try{return typeof isAdmin==='function'&&isAdmin()}catch(e){return false}};
+  const canManage=()=>{try{return typeof canManageOffice==='function'&&canManageOffice()}catch(e){return false}};
+  const isEmp=()=>{try{return typeof isEmployee==='function'&&isEmployee()}catch(e){return false}};
+  const BT='border:1px solid #dbe3ee;background:#fff;border-radius:8px;padding:7px 12px;font-family:inherit;cursor:pointer';
+  function hideOne(sel){
+    try{
+      const el=document.querySelector('#nav '+sel); if(!el)return;
+      el.style.setProperty('display','none','important');
+      if(getComputedStyle(el).display!=='none') el.remove();
+    }catch(e){}
+  }
+  function hideNav(){ hideOne('[data-page="income"]'); hideOne('[data-page="clientfees"]'); if(!canManage()) hideOne('[data-page="officeAccounts"]'); if(!isAdm()&&!isEmp()) hideOne('[data-page="payroll"]'); }
+  function watchNav(){
+    try{
+      const nav=document.getElementById('nav'); if(!nav||nav.__mkFinWatch)return; nav.__mkFinWatch=true;
+      new MutationObserver(function(){hideNav()}).observe(nav,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class']});
+    }catch(e){}
+  }
+  function decorate(){
+    try{
+      if(typeof page==='undefined'||page!=='officeAccounts')return;
+      const head=document.querySelector('#app .pagehead'); if(!head)return;
+      const actions=head.querySelector('.actions'); if(!actions)return;
+      if(!actions.querySelector('[data-mk-doors]')){
+        const row=document.createElement('div'); row.setAttribute('data-mk-doors','1');
+        row.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px';
+        const mk=(label,pg,show)=>{ if(!show)return; const b=document.createElement('button'); b.type='button'; b.className='btn light'; b.style.cssText=BT; b.textContent=label;
+          b.onclick=ev=>{ev.stopPropagation();try{page=pg;render()}catch(e){}}; row.appendChild(b); };
+        mk('📥 دفتر الوارد','income',isAdm());
+        mk('🧾 مصروفات الشغل','accounts',true);
+        mk('💰 رواتب وبونص','payroll',isAdm());
+        actions.insertBefore(row,actions.firstChild);
+      }
+      const mv=[...actions.querySelectorAll('button')].find(b=>/تسجيل حركة مالية/.test(b.textContent));
+      if(mv){
+        if(isAdm()&&!actions.querySelector('[data-mk-income]')){
+          const ib=document.createElement('button'); ib.type='button'; ib.className='btn goldbtn'; ib.setAttribute('data-mk-income','1'); ib.textContent='+ تسجيل وارد';
+          ib.onclick=ev=>{ev.stopPropagation();try{openForm('income')}catch(e){}};
+          actions.insertBefore(ib,mv);
+        }
+        mv.textContent='+ تسجيل منصرف';
+        mv.onclick=ev=>{ev.stopPropagation();try{openForm('transaction')}catch(e){}};
+      }
+    }catch(e){}
+  }
+  // The money-movement form records spending only; income goes through the income form (duplicate guard + void log).
+  try{
+    const orig=window.openForm;
+    if(typeof orig==='function'&&!orig.__mkFinWrapped){
+      const wrapped=function(t){
+        const r=orig.apply(this,arguments);
+        try{
+          if(t==='transaction'){
+            const sel=document.querySelector('#formFields select[name="kind"]');
+            if(sel){ const opt=[...sel.options].find(o=>String(o.value||o.textContent).trim()==='وارد'); if(opt)opt.remove(); sel.value='منصرف'; }
+          }
+        }catch(e){}
+        return r;
+      };
+      wrapped.__mkFinWrapped=true; window.openForm=wrapped;
+    }
+  }catch(e){}
+  function run(){try{watchNav();hideNav();decorate()}catch(e){}}
+  window.__mkFinHideNav=hideNav;
+  window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
+  window.__mkAfterRenderExtras.push(run);
+  setTimeout(run,600); setTimeout(run,2000);
+})();
+// v10.13 nav hubs: merge sections into tabbed pages, and fix the header role label, the header
+// avatar and the office-manager finance tiles. UI only: no data model, no RLS, no version change.
+;(function(){
+  if(window.__mkNavHubs)return;window.__mkNavHubs=true;
+  const isAdm=()=>{try{return typeof isAdmin==='function'&&isAdmin()}catch(e){return false}};
+  const canManage=()=>{try{return typeof canManageOffice==='function'&&canManageOffice()}catch(e){return false}};
+  const BTN='border:1px solid #dbe3ee;background:#fff;color:#243447;border-radius:8px;padding:7px 12px;font-family:inherit;cursor:pointer';
+  const BTNA='border:1px solid #c6a15b;background:#c6a15b;color:#14283f;border-radius:8px;padding:7px 12px;font-family:inherit;font-weight:bold;cursor:pointer';
+  // clientfees is retired in v10 (the app redirects it to clients), so the fees screen is the
+  // admin-only overview page. Legal calculator stays on its own for staff, who have no reports page.
+  const canEnum=()=>{try{return typeof canViewEnumerations==='function'&&canViewEnumerations()}catch(e){return false}};
+  const HUBS=[
+    {id:'clientsHub',label:'العملاء',show:()=>true,
+     tabs:()=>{const t=[['clients','العملاء']];if(canManage()){t.push(['crm','العملاء المحتملون']);t.push(['crmBoard','لوحة المراحل']);}return t;}},
+    {id:'annHub',label:'الإعلانات وأرقام الحصر',show:()=>true,
+     tabs:()=>{const t=[['announcements','الإعلانات']];if(canEnum())t.push(['enumerations','أرقام الحصر']);return t;}},
+    {id:'teamHub',label:'الفريق',show:()=>true,
+     tabs:()=>{const t=[['employees','شركاء النجاح'],['achievements','الإنجازات']];if(isAdm())t.push(['staffAdmin','الحسابات والصلاحيات']);return t;}},
+    {id:'logHub',label:'السجل والأرشيف',show:()=>true,
+     tabs:()=>[['archive','الأرشيف'],['auditTrail','سجل النشاطات']]},
+    {id:'reportsHub',label:'التقارير والإحصائيات',show:()=>canManage(),
+     tabs:()=>[['reports','التقارير'],['legalCalculator','حاسبة الرسوم والفوائد']]}
+  ];
+  const BASE_REPLACED=['clients','crm','crmBoard','announcements','enumerations','employees','achievements','staffAdmin','archive','auditTrail','reports'];
+  function replaced(){return canManage()?BASE_REPLACED.concat(['legalCalculator']):BASE_REPLACED.slice();}
+  function hubFor(pg){
+    for(const h of HUBS){ if(!h.show())continue; if(h.tabs().some(function(t){return t[0]===pg}))return h; }
+    return null;
+  }
+  function hideOne(sel){
+    try{
+      const el=document.querySelector('#nav '+sel);if(!el)return;
+      el.style.setProperty('display','none','important');
+      if(getComputedStyle(el).display!=='none')el.remove();
+    }catch(e){}
+  }
+  // Bug A: the stylesheet forces .nav button{display:flex!important}, which beats a plain inline
+  // display:none, so items the app means to hide stay visible. Force every such item back to hidden.
+  function fixHidden(){
+    try{
+      const nav=document.getElementById('nav');if(!nav)return;
+      nav.querySelectorAll('button').forEach(function(b){
+        if(b.style.display==='none'&&getComputedStyle(b).display!=='none')b.style.setProperty('display','none','important');
+      });
+    }catch(e){}
+  }
+  function hideNav(){
+    replaced().forEach(function(p){hideOne('[data-page="'+p+'"]')});
+    HUBS.forEach(function(h){if(!h.show())hideOne('[data-page="'+h.id+'"]')});
+    fixHidden();
+  }
+  function buildNav(){
+    try{
+      const nav=document.getElementById('nav');if(!nav)return;
+      HUBS.forEach(function(h){
+        let b=nav.querySelector('[data-page="'+h.id+'"]');
+        if(!b){
+          b=document.createElement('button');b.type='button';b.dataset.page=h.id;b.textContent=h.label;
+          const tabs=h.tabs().map(function(t){return t[0]});
+          let anchor=null;
+          for(const p of replaced()){ if(tabs.indexOf(p)<0)continue; const el=nav.querySelector('[data-page="'+p+'"]'); if(el){anchor=el;break;} }
+          if(anchor&&anchor.parentNode===nav)nav.insertBefore(b,anchor);else nav.appendChild(b);
+        }
+        b.style.display=h.show()?'':'none';
+        b.onclick=function(ev){
+          ev.preventDefault();ev.stopPropagation();
+          if(!h.show()){try{alert('هذا القسم غير متاح لهذا الحساب.')}catch(e){}return;}
+          try{page=h.tabs()[0][0];render()}catch(e){}
+        };
+      });
+    }catch(e){}
+  }
+  function tabStrip(){
+    try{
+      const cur=(typeof page!=='undefined')?page:'';
+      const h=hubFor(cur);if(!h)return;
+      if(h.tabs().length<2)return;
+      const app=document.getElementById('app');if(!app)return;
+      if(app.querySelector('[data-mk-hubtabs]'))return;
+      const row=document.createElement('div');row.setAttribute('data-mk-hubtabs','1');
+      row.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px';
+      h.tabs().forEach(function(t){
+        const b=document.createElement('button');b.type='button';
+        b.style.cssText=(t[0]===cur?BTNA:BTN);b.textContent=t[1];
+        b.onclick=function(ev){ev.stopPropagation();try{page=t[0];render()}catch(e){}};
+        row.appendChild(b);
+      });
+      app.insertBefore(row,app.firstChild);
+    }catch(e){}
+  }
+  function markActive(){
+    try{
+      const nav=document.getElementById('nav');if(!nav)return;
+      const cur=(typeof page!=='undefined')?page:'';
+      const cur2=hubFor(cur);
+      HUBS.forEach(function(h){
+        const b=nav.querySelector('[data-page="'+h.id+'"]');if(!b)return;
+        b.classList.toggle('active',!!cur2&&cur2.id===h.id);
+      });
+    }catch(e){}
+  }
+  function ensureCss(){
+    try{
+      if(document.getElementById('mk-hubs-css'))return;
+      const st=document.createElement('style');st.id='mk-hubs-css';
+      st.textContent='.mk-staff .top-user .avatar img{display:none!important}'
+        +'.mk-staff .top-user .avatar{display:flex!important;align-items:center!important;justify-content:center!important;background:#c6a15b!important;color:#14283f!important;font-weight:bold!important;font-size:17px!important;overflow:hidden}'
+        +'.mk-staff .top-user .avatar::after{content:var(--mk-ini,"•")}';
+      document.head.appendChild(st);
+    }catch(e){}
+  }
+  // Bug B: the header label is hardcoded to "المدير الرئيسي" and the avatar is the owner's photo,
+  // so every employee saw the boss's title and picture. Show the real role and their initial.
+  function fixHeader(){
+    try{
+      if(typeof currentUser==='undefined'||!currentUser)return;
+      const role=currentUser.role;
+      const root=document.documentElement;
+      const staff=role!=='admin';
+      if(staff){root.classList.add('mk-staff');const ini=String(currentUser.name||'').trim().slice(0,1)||'•';root.style.setProperty('--mk-ini','"'+ini+'"');}
+      else root.classList.remove('mk-staff');
+      const nm=document.getElementById('topUserName');if(!nm)return;
+      const box=nm.parentElement;if(!box)return;
+      const want=role==='admin'?'المدير الرئيسي':role==='office_manager'?'مديرة المكتب':'موظف';
+      const sm=box.querySelector('small');
+      if(sm&&sm.textContent!==want)sm.textContent=want;
+    }catch(e){}
+  }
+  // Bug C: income tiles are always zero for anyone but the admin, because income is not loaded for
+  // them. Hide the two income tiles on the accounts page so a manager never reads it as "no income".
+  function fixFinanceTiles(){
+    try{
+      if(typeof page==='undefined'||page!=='officeAccounts')return;
+      if(isAdm())return;
+      const app=document.getElementById('app');if(!app)return;
+      app.querySelectorAll('.card,.panel,.stat').forEach(function(el){
+        const t=el.textContent||'';
+        if(t.indexOf('إجمالي الوارد')>=0||t.indexOf('رصيد المكتب')>=0)el.style.setProperty('display','none','important');
+      });
+      app.querySelectorAll('button').forEach(function(b){
+        if((b.textContent||'').trim()==='الوارد')b.style.setProperty('display','none','important');
+      });
+    }catch(e){}
+  }
+  // Pages that rebuild #app themselves (lists) drop the strip, so watch the container.
+  function watchApp(){
+    try{
+      const app=document.getElementById('app');if(!app||app.__mkHubWatch)return;app.__mkHubWatch=true;
+      new MutationObserver(function(){try{if(!app.querySelector('[data-mk-hubtabs]'))tabStrip();if(!app.querySelector('[data-mk-courts]'))courtStrip();}catch(e){}}).observe(app,{childList:true});
+    }catch(e){}
+  }
+  function watchHeader(){
+    try{
+      const h=document.querySelector('header.top')||document.querySelector('.top-user');if(!h||h.__mkHubHdr)return;h.__mkHubHdr=true;
+      new MutationObserver(function(){try{fixHeader()}catch(e){}}).observe(h,{childList:true,subtree:true});
+    }catch(e){}
+  }
+  // Payroll: no second "الرواتب والبونص" item in the sidebar. Admin and office manager reach the
+  // page from the الحسابات door only; employees keep the item, that is where they ask for a bonus.
+  function hidePayrollNav(){
+    try{
+      const role=(typeof currentUser!=='undefined'&&currentUser)?currentUser.role:'';
+      if(role==='employee')return;
+      hideOne('[data-page="payroll"]');
+    }catch(e){}
+  }
+  function wrapPayrollNav(){
+    try{
+      if(typeof window.addPayrollNav!=='function'||window.addPayrollNav.__mkWrapped)return;
+      const prev=window.addPayrollNav;
+      const w=function(){prev.apply(this,arguments);hidePayrollNav()};
+      w.__mkWrapped=true;window.addPayrollNav=w;
+    }catch(e){}
+  }
+  function watchNav(){
+    try{
+      const nav=document.getElementById('nav');if(!nav||nav.__mkPayWatch)return;nav.__mkPayWatch=true;
+      new MutationObserver(function(){try{hidePayrollNav()}catch(e){}}).observe(nav,{childList:true});
+    }catch(e){}
+  }
+  // The dashboard quick tile is labelled "الرواتب والبونص" but opens the staff page, which is a tab
+  // inside الفريق now. Rename it so one label does not point at two screens.
+  function fixQuickTile(){
+    try{
+      if(typeof page==='undefined'||page!=='dashboard')return;
+      document.querySelectorAll('#app .quick-tile').forEach(function(b){
+        if((b.textContent||'').indexOf('الرواتب والبونص')>=0){const t=b.querySelector('b');if(t)t.textContent='شركاء النجاح';}
+      });
+    }catch(e){}
+  }
+  // Hany asked for each court to have its own two buttons: إعلانات and أرقام حصر. Both screens already
+  // keep a court field, so this strip only groups what is already loaded and switches the tab with the
+  // court typed into that screen's own search box. No new data, no new writes.
+  function courtKey(c){return String(c||'').trim()||'محكمة غير محددة'}
+  function pickCourt(court,target){
+    try{
+      const term=(court==='محكمة غير محددة')?'':court;
+      if(target==='enumerations'){window.enumerationCourt=term;window.enumerationSearch='';page='enumerations'}
+      else{window.announcementSearch=term;page='announcements'}
+      render();
+    }catch(e){}
+  }
+  function courtStrip(){
+    try{
+      const cur=(typeof page!=='undefined')?page:'';
+      if(cur!=='announcements'&&cur!=='enumerations')return;
+      const app=document.getElementById('app');if(!app)return;
+      if(app.querySelector('[data-mk-courts]'))return;
+      const ann=(typeof db!=='undefined'&&db&&db.announcements)?db.announcements.filter(function(a){return a&&!a.archived&&!a.delivered}):[];
+      const enu=(typeof db!=='undefined'&&db&&db.enumerations)?db.enumerations:[];
+      const map={};
+      ann.forEach(function(a){const k=courtKey(a.court);(map[k]=map[k]||{a:0,e:0}).a++});
+      enu.forEach(function(x){const k=courtKey(x.court);(map[k]=map[k]||{a:0,e:0}).e++});
+      const courts=Object.keys(map).sort(function(x,y){return x.localeCompare(y,'ar')});
+      if(!courts.length)return;
+      const wrap=document.createElement('div');wrap.setAttribute('data-mk-courts','1');
+      wrap.style.cssText='margin:0 0 14px;padding:10px 12px;border:1px solid #e6ecf5;border-radius:10px;background:#fbfcfe';
+      const head=document.createElement('div');head.style.cssText='font-size:13px;color:#5b6b7f;margin-bottom:8px';
+      head.textContent='لكل محكمة زرّان: الإعلانات وأرقام الحصر';wrap.appendChild(head);
+      courts.forEach(function(k){
+        const line=document.createElement('div');line.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 0;border-top:1px solid #eef2f7';
+        const nm=document.createElement('b');nm.style.cssText='min-width:190px;font-size:13px;color:#243447';nm.textContent=k;line.appendChild(nm);
+        const mkBtn=function(label,count,target){
+          const b=document.createElement('button');b.type='button';
+          b.style.cssText=(target===cur?BTNA:BTN)+';font-size:12px;padding:5px 10px';
+          b.textContent=label+' ('+count+')';
+          b.onclick=function(ev){ev.stopPropagation();pickCourt(k,target)};
+          return b;
+        };
+        if(map[k].a)line.appendChild(mkBtn('الإعلانات',map[k].a,'announcements'));
+        if(canEnum()&&map[k].e)line.appendChild(mkBtn('أرقام حصر',map[k].e,'enumerations'));
+        wrap.appendChild(line);
+      });
+      const tabs=app.querySelector('[data-mk-hubtabs]');
+      if(tabs&&tabs.parentNode===app)tabs.insertAdjacentElement('afterend',wrap);
+      else app.insertBefore(wrap,app.firstChild);
+    }catch(e){}
+  }
+  function run(){
+    try{ensureCss();buildNav();hideNav();hidePayrollNav();wrapPayrollNav();watchNav();tabStrip();courtStrip();markActive();fixHeader();fixFinanceTiles();fixQuickTile();watchApp();watchHeader()}catch(e){}
+  }
+  window.__mkNavHubsRun=run;
+  window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
+  window.__mkAfterRenderExtras.push(run);
+  setTimeout(run,700);setTimeout(run,2200);
+})();
