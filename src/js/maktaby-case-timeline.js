@@ -66,7 +66,7 @@
     add(firstDate(c.intakeDate,c.receivedAt,c.createdAt,c.createdDate,c.powerOfAttorneyDate,c.contractDate), 'start', 'استلام القضية / بدء الملف', c.powerOfAttorneyNo ? 'رقم التوكيل: '+c.powerOfAttorneyNo : 'تاريخ بدء الملف المسجل', 'بيانات القضية');
     (db.clients||[]).filter(client=>names.some(n=>norm(n)===norm(client.name))).forEach(client=>add(firstDate(client.powerOfAttorneyDate,client.poaDate,client.poaIssuedAt),'start','تاريخ التوكيل',client.powerOfAttorneyNo?'رقم التوكيل: '+client.powerOfAttorneyNo:'تاريخ التوكيل المسجل','ملف الموكل'));
     (Array.isArray(c.history)?c.history:[]).forEach((h,i) => add(firstDate(h.date,h.sessionDate,h.savedAt), 'session', 'جلسة سابقة '+(i+1), [h.decision ? 'القرار: '+h.decision : '',h.reason ? 'سبب التأجيل: '+h.reason : ''].filter(Boolean).join(' — '), 'سجل الجلسات'));
-    add(firstDate(c.date), 'session', 'الجلسة الحالية / القادمة', [c.result ? 'القرار: '+c.result : '',c.adjournment ? 'سبب التأجيل: '+c.adjournment : ''].filter(Boolean).join(' — ') || 'موعد الجلسة المسجل', 'بيانات القضية');
+    add(firstDate(c.date), 'session', 'الجلسة الحالية / القادمة', [c.result ? 'القرار: '+c.result : '',c.notes ? 'ملاحظات: '+c.notes : '',c.adjournment ? 'سبب التأجيل: '+c.adjournment : ''].filter(Boolean).join(' — ') || 'موعد الجلسة المسجل', 'بيانات القضية');
     (Array.isArray(c.sessionDocuments)?c.sessionDocuments:[]).forEach((doc,i) => add(firstDate(doc.createdAt,doc.date,doc.uploadedAt), 'document', doc.kind || 'محرر / مستند جلسة '+(i+1), doc.fileName || doc.name || doc.body || 'مستند مسجل داخل ملف الجلسة', 'محررات الجلسة'));
     (Array.isArray(c.documents)?c.documents:[]).forEach((doc,i) => add(firstDate(doc.createdAt,doc.date,doc.uploadedAt), 'document', doc.name || doc.fileName || 'مستند مرفوع '+(i+1), doc.category || doc.description || 'مستند مرتبط بالقضية', 'مستندات القضية'));
     // Uploaded client documents are stored against the client, not a case.
@@ -88,7 +88,8 @@
     add(firstDate(c.judgmentSessionDate,c.judgmentDate), 'judgment', 'جلسة الحكم', c.judgmentText || 'تاريخ جلسة الحكم المسجل', 'بيانات الحكم');
     add(firstDate(c.executionDate,c.executionStartedAt,c.executionCompletedAt), 'execution', 'مرحلة التنفيذ', c.executionStatus || c.executionNote || 'بيانات التنفيذ المسجلة', 'بيانات التنفيذ');
     if (c.judgmentText && !events.some(e=>e.type==='judgment' && e.detail===String(c.judgmentText))) add(firstDate(c.archiveDate), 'judgment', 'الحكم النهائي / أرشفة القضية', c.judgmentText, 'الأرشيف');
-    return events.sort((a,b)=>a.date.localeCompare(b.date) || ({start:0,notice:1,session:2,document:3,task:4,judgment:5,execution:6}[a.type]||9)-({start:0,notice:1,session:2,document:3,task:4,judgment:5,execution:6}[b.type]||9));
+    (Array.isArray(c.timelineNotes)?c.timelineNotes:[]).forEach((n,i)=>add(firstDate(n.date,n.createdAt),'manual',n.title||'بند يدوي '+(i+1),n.detail||'','بنود مضافة يدوياً'));
+    return events.sort((a,b)=>a.date.localeCompare(b.date) || ({start:0,notice:1,session:2,manual:3,document:4,task:5,judgment:6,execution:7}[a.type]||9)-({start:0,notice:1,session:2,manual:3,document:4,task:5,judgment:6,execution:7}[b.type]||9));
   }
   // Timeline styles are loaded as a versioned external stylesheet by the boot loader.
 
@@ -99,6 +100,9 @@
     const sourceRows = archive ? (db.caseArchive||[]) : (db.cases||[]);
     const c = sourceRows[Number(index)];
     if (!c) return alert('تعذر العثور على القضية المحددة. حدّث الصفحة وحاول مرة أخرى.');
+    current = {index:Number(index), archive:!!archive};
+    try{ const ab=document.getElementById('mktl-addbtn'); if(ab) ab.hidden=!(typeof canManageOffice==='function'&&canManageOffice()); }catch(e){}
+    const ap=document.getElementById('mktl-addpanel'); if(ap) ap.hidden=true;
     const clients = (Array.isArray(c.clients)&&c.clients.length?c.clients:[c.client]).filter(Boolean).join('، ') || 'موكل غير محدد';
     document.getElementById('mktl-subtitle').textContent = clients+' — '+(c.number||'دون رقم')+' — '+(c.court||'');
     const chips = [c.caseType,c.court,c.number ? 'رقم '+c.number : ''].filter(Boolean);
@@ -111,6 +115,49 @@
   overlay.querySelector('.mktl-close').addEventListener('click',close);
   overlay.addEventListener('click',e=>{if(e.target===overlay)close();});
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&overlay.classList.contains('open'))close();});
+  let current = null;
+  const addBtn = document.createElement('button');
+  addBtn.type='button'; addBtn.className='mktl-add'; addBtn.id='mktl-addbtn'; addBtn.textContent='+ بند يدوي'; addBtn.hidden=true;
+  const headClose = overlay.querySelector('.mktl-close');
+  if (headClose && headClose.parentElement) headClose.parentElement.insertBefore(addBtn, headClose);
+  const panel = document.createElement('div');
+  panel.id='mktl-addpanel'; panel.hidden=true;
+  panel.style.cssText='background:#fff;border:1px solid #dbe3ee;border-radius:12px;padding:14px;margin:10px 16px 16px;box-shadow:0 8px 24px rgba(0,0,0,.12)';
+  panel.innerHTML='<h3 style="margin:0 0 8px">بند يدوي في الخط الزمني</h3>'
+    +'<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end"><label>التاريخ<br><input id="mktl-n-date" type="date"></label>'
+    +'<label style="flex:1;min-width:220px">العنوان<br><input id="mktl-n-title" maxlength="120" style="width:100%" placeholder="مثال: مكالمة مع الموكل أو تسليم مستند"></label></div>'
+    +'<textarea id="mktl-n-detail" rows="3" maxlength="1000" placeholder="تفاصيل إضافية (اختياري)" style="width:100%;margin-top:8px"></textarea>'
+    +'<div style="display:flex;gap:8px;margin-top:8px;align-items:center"><button type="button" class="btn" id="mktl-n-save">حفظ البند</button>'
+    +'<button type="button" class="btn light" id="mktl-n-cancel">إلغاء</button><span id="mktl-n-err" style="color:#b42318"></span></div>';
+  const panelHost = overlay.querySelector('.mktl-shell') || overlay;
+  panelHost.appendChild(panel);
+  function showPanel(show){
+    panel.hidden=!show;
+    if(show){
+      const d=document.getElementById('mktl-n-date');
+      if(d&&!d.value)d.value=new Date().toISOString().slice(0,10);
+      const t=document.getElementById('mktl-n-title'); if(t)t.focus();
+    }
+  }
+  addBtn.addEventListener('click',()=>showPanel(panel.hidden));
+  document.getElementById('mktl-n-cancel').addEventListener('click',()=>showPanel(false));
+  document.getElementById('mktl-n-save').addEventListener('click',async()=>{
+    if(!current)return;
+    const rows = current.archive ? (db.caseArchive||[]) : (db.cases||[]);
+    const c = rows[current.index];
+    const err=document.getElementById('mktl-n-err');
+    if(!c){if(err)err.textContent='القضية غير موجودة.';return}
+    const date=String(document.getElementById('mktl-n-date').value||'').trim();
+    const title=String(document.getElementById('mktl-n-title').value||'').trim();
+    const detail=String(document.getElementById('mktl-n-detail').value||'').trim();
+    if(!date||!title){if(err)err.textContent='اكتب التاريخ والعنوان.';return}
+    c.timelineNotes = Array.isArray(c.timelineNotes) ? c.timelineNotes : [];
+    c.timelineNotes.push({id:'tl-'+(globalThis.crypto?.randomUUID?.()||Date.now()),date:date,title:title.slice(0,120),detail:detail.slice(0,1000),createdAt:new Date().toISOString(),createdBy:(typeof currentUser!=='undefined'&&currentUser&&currentUser.name)||''});
+    try{ const r=save(); if(r&&r.then) await r; }catch(e){}
+    showPanel(false);
+    open(current.index,current.archive);
+  });
+
   window.openCaseTimeline109 = open;
   window.MAKTABY_CASE_TIMELINE_109 = {open,close,buildEvents};
 })();
