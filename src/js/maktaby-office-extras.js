@@ -2677,8 +2677,41 @@
       new MutationObserver(function(){try{fixHeader()}catch(e){}}).observe(h,{childList:true,subtree:true});
     }catch(e){}
   }
+  // Payroll: no second "الرواتب والبونص" item in the sidebar. Admin and office manager reach the
+  // page from the الحسابات door only; employees keep the item, that is where they ask for a bonus.
+  function hidePayrollNav(){
+    try{
+      const role=(typeof currentUser!=='undefined'&&currentUser)?currentUser.role:'';
+      if(role==='employee')return;
+      hideOne('[data-page="payroll"]');
+    }catch(e){}
+  }
+  function wrapPayrollNav(){
+    try{
+      if(typeof window.addPayrollNav!=='function'||window.addPayrollNav.__mkWrapped)return;
+      const prev=window.addPayrollNav;
+      const w=function(){prev.apply(this,arguments);hidePayrollNav()};
+      w.__mkWrapped=true;window.addPayrollNav=w;
+    }catch(e){}
+  }
+  function watchNav(){
+    try{
+      const nav=document.getElementById('nav');if(!nav||nav.__mkPayWatch)return;nav.__mkPayWatch=true;
+      new MutationObserver(function(){try{hidePayrollNav()}catch(e){}}).observe(nav,{childList:true});
+    }catch(e){}
+  }
+  // The dashboard quick tile is labelled "الرواتب والبونص" but opens the staff page, which is a tab
+  // inside الفريق now. Rename it so one label does not point at two screens.
+  function fixQuickTile(){
+    try{
+      if(typeof page==='undefined'||page!=='dashboard')return;
+      document.querySelectorAll('#app .quick-tile').forEach(function(b){
+        if((b.textContent||'').indexOf('الرواتب والبونص')>=0){const t=b.querySelector('b');if(t)t.textContent='شركاء النجاح';}
+      });
+    }catch(e){}
+  }
   function run(){
-    try{ensureCss();buildNav();hideNav();tabStrip();markActive();fixHeader();fixFinanceTiles();watchApp();watchHeader()}catch(e){}
+    try{ensureCss();buildNav();hideNav();hidePayrollNav();wrapPayrollNav();watchNav();tabStrip();markActive();fixHeader();fixFinanceTiles();fixQuickTile();watchApp();watchHeader()}catch(e){}
   }
   window.__mkNavHubsRun=run;
   window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
