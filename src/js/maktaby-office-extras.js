@@ -2533,9 +2533,12 @@
   const BTNA='border:1px solid #c6a15b;background:#c6a15b;color:#14283f;border-radius:8px;padding:7px 12px;font-family:inherit;font-weight:bold;cursor:pointer';
   // clientfees is retired in v10 (the app redirects it to clients), so the fees screen is the
   // admin-only overview page. Legal calculator stays on its own for staff, who have no reports page.
+  const canEnum=()=>{try{return typeof canViewEnumerations==='function'&&canViewEnumerations()}catch(e){return false}};
   const HUBS=[
     {id:'clientsHub',label:'العملاء',show:()=>true,
      tabs:()=>{const t=[['clients','العملاء']];if(canManage()){t.push(['crm','العملاء المحتملون']);t.push(['crmBoard','لوحة المراحل']);}return t;}},
+    {id:'annHub',label:'الإعلانات وأرقام الحصر',show:()=>true,
+     tabs:()=>{const t=[['announcements','الإعلانات']];if(canEnum())t.push(['enumerations','أرقام الحصر']);return t;}},
     {id:'teamHub',label:'الفريق',show:()=>true,
      tabs:()=>{const t=[['employees','شركاء النجاح'],['achievements','الإنجازات']];if(isAdm())t.push(['staffAdmin','الحسابات والصلاحيات']);return t;}},
     {id:'logHub',label:'السجل والأرشيف',show:()=>true,
@@ -2543,7 +2546,7 @@
     {id:'reportsHub',label:'التقارير والإحصائيات',show:()=>canManage(),
      tabs:()=>[['reports','التقارير'],['legalCalculator','حاسبة الرسوم والفوائد']]}
   ];
-  const BASE_REPLACED=['clients','crm','crmBoard','employees','achievements','staffAdmin','archive','auditTrail','reports'];
+  const BASE_REPLACED=['clients','crm','crmBoard','announcements','enumerations','employees','achievements','staffAdmin','archive','auditTrail','reports'];
   function replaced(){return canManage()?BASE_REPLACED.concat(['legalCalculator']):BASE_REPLACED.slice();}
   function hubFor(pg){
     for(const h of HUBS){ if(!h.show())continue; if(h.tabs().some(function(t){return t[0]===pg}))return h; }
@@ -2668,7 +2671,7 @@
   function watchApp(){
     try{
       const app=document.getElementById('app');if(!app||app.__mkHubWatch)return;app.__mkHubWatch=true;
-      new MutationObserver(function(){try{if(!app.querySelector('[data-mk-hubtabs]'))tabStrip();}catch(e){}}).observe(app,{childList:true});
+      new MutationObserver(function(){try{if(!app.querySelector('[data-mk-hubtabs]'))tabStrip();if(!app.querySelector('[data-mk-courts]'))courtStrip();}catch(e){}}).observe(app,{childList:true});
     }catch(e){}
   }
   function watchHeader(){
@@ -2710,8 +2713,56 @@
       });
     }catch(e){}
   }
+  // Hany asked for each court to have its own two buttons: إعلانات and أرقام حصر. Both screens already
+  // keep a court field, so this strip only groups what is already loaded and switches the tab with the
+  // court typed into that screen's own search box. No new data, no new writes.
+  function courtKey(c){return String(c||'').trim()||'محكمة غير محددة'}
+  function pickCourt(court,target){
+    try{
+      const term=(court==='محكمة غير محددة')?'':court;
+      if(target==='enumerations'){window.enumerationCourt=term;window.enumerationSearch='';page='enumerations'}
+      else{window.announcementSearch=term;page='announcements'}
+      render();
+    }catch(e){}
+  }
+  function courtStrip(){
+    try{
+      const cur=(typeof page!=='undefined')?page:'';
+      if(cur!=='announcements'&&cur!=='enumerations')return;
+      const app=document.getElementById('app');if(!app)return;
+      if(app.querySelector('[data-mk-courts]'))return;
+      const ann=(typeof db!=='undefined'&&db&&db.announcements)?db.announcements.filter(function(a){return a&&!a.archived&&!a.delivered}):[];
+      const enu=(typeof db!=='undefined'&&db&&db.enumerations)?db.enumerations:[];
+      const map={};
+      ann.forEach(function(a){const k=courtKey(a.court);(map[k]=map[k]||{a:0,e:0}).a++});
+      enu.forEach(function(x){const k=courtKey(x.court);(map[k]=map[k]||{a:0,e:0}).e++});
+      const courts=Object.keys(map).sort(function(x,y){return x.localeCompare(y,'ar')});
+      if(!courts.length)return;
+      const wrap=document.createElement('div');wrap.setAttribute('data-mk-courts','1');
+      wrap.style.cssText='margin:0 0 14px;padding:10px 12px;border:1px solid #e6ecf5;border-radius:10px;background:#fbfcfe';
+      const head=document.createElement('div');head.style.cssText='font-size:13px;color:#5b6b7f;margin-bottom:8px';
+      head.textContent='لكل محكمة زرّان: الإعلانات وأرقام الحصر';wrap.appendChild(head);
+      courts.forEach(function(k){
+        const line=document.createElement('div');line.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 0;border-top:1px solid #eef2f7';
+        const nm=document.createElement('b');nm.style.cssText='min-width:190px;font-size:13px;color:#243447';nm.textContent=k;line.appendChild(nm);
+        const mkBtn=function(label,count,target){
+          const b=document.createElement('button');b.type='button';
+          b.style.cssText=(target===cur?BTNA:BTN)+';font-size:12px;padding:5px 10px';
+          b.textContent=label+' ('+count+')';
+          b.onclick=function(ev){ev.stopPropagation();pickCourt(k,target)};
+          return b;
+        };
+        if(map[k].a)line.appendChild(mkBtn('الإعلانات',map[k].a,'announcements'));
+        if(canEnum()&&map[k].e)line.appendChild(mkBtn('أرقام حصر',map[k].e,'enumerations'));
+        wrap.appendChild(line);
+      });
+      const tabs=app.querySelector('[data-mk-hubtabs]');
+      if(tabs&&tabs.parentNode===app)tabs.insertAdjacentElement('afterend',wrap);
+      else app.insertBefore(wrap,app.firstChild);
+    }catch(e){}
+  }
   function run(){
-    try{ensureCss();buildNav();hideNav();hidePayrollNav();wrapPayrollNav();watchNav();tabStrip();markActive();fixHeader();fixFinanceTiles();fixQuickTile();watchApp();watchHeader()}catch(e){}
+    try{ensureCss();buildNav();hideNav();hidePayrollNav();wrapPayrollNav();watchNav();tabStrip();courtStrip();markActive();fixHeader();fixFinanceTiles();fixQuickTile();watchApp();watchHeader()}catch(e){}
   }
   window.__mkNavHubsRun=run;
   window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
