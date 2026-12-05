@@ -2457,6 +2457,7 @@
   if(window.__mkFinDoors)return;window.__mkFinDoors=true;
   const isAdm=()=>{try{return typeof isAdmin==='function'&&isAdmin()}catch(e){return false}};
   const canManage=()=>{try{return typeof canManageOffice==='function'&&canManageOffice()}catch(e){return false}};
+  const isEmp=()=>{try{return typeof isEmployee==='function'&&isEmployee()}catch(e){return false}};
   const BT='border:1px solid #dbe3ee;background:#fff;border-radius:8px;padding:7px 12px;font-family:inherit;cursor:pointer';
   function hideOne(sel){
     try{
@@ -2465,7 +2466,7 @@
       if(getComputedStyle(el).display!=='none') el.remove();
     }catch(e){}
   }
-  function hideNav(){ hideOne('[data-page="income"]'); hideOne('[data-page="clientfees"]'); if(!canManage()) hideOne('[data-page="officeAccounts"]'); }
+  function hideNav(){ hideOne('[data-page="income"]'); hideOne('[data-page="clientfees"]'); if(!canManage()) hideOne('[data-page="officeAccounts"]'); if(!isAdm()&&!isEmp()) hideOne('[data-page="payroll"]'); }
   function watchNav(){
     try{
       const nav=document.getElementById('nav'); if(!nav||nav.__mkFinWatch)return; nav.__mkFinWatch=true;
@@ -2485,6 +2486,7 @@
         mk('📥 دفتر الوارد','income',isAdm());
         mk('🧾 مصروفات الشغل','accounts',true);
         mk('💼 أتعاب الموكلين','clientfees',canManage());
+        mk('💰 رواتب وبونص','payroll',isAdm());
         actions.insertBefore(row,actions.firstChild);
       }
       const mv=[...actions.querySelectorAll('button')].find(b=>/تسجيل حركة مالية/.test(b.textContent));
