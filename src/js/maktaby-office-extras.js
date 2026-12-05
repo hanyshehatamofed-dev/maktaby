@@ -2452,3 +2452,73 @@
   window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
   window.__mkAfterRenderExtras.push(function(){try{bind()}catch(e){}});
 })();
+// v10.13 finance doors: one money home (حسابات المكتب) with clear doors, and income has a single entry point.
+;(function(){
+  if(window.__mkFinDoors)return;window.__mkFinDoors=true;
+  const isAdm=()=>{try{return typeof isAdmin==='function'&&isAdmin()}catch(e){return false}};
+  const canManage=()=>{try{return typeof canManageOffice==='function'&&canManageOffice()}catch(e){return false}};
+  const BT='border:1px solid #dbe3ee;background:#fff;border-radius:8px;padding:7px 12px;font-family:inherit;cursor:pointer';
+  function hideOne(sel){
+    try{
+      const el=document.querySelector('#nav '+sel); if(!el)return;
+      el.style.setProperty('display','none','important');
+      if(getComputedStyle(el).display!=='none') el.remove();
+    }catch(e){}
+  }
+  function hideNav(){ hideOne('[data-page="income"]'); hideOne('[data-page="clientfees"]'); if(!canManage()) hideOne('[data-page="officeAccounts"]'); }
+  function watchNav(){
+    try{
+      const nav=document.getElementById('nav'); if(!nav||nav.__mkFinWatch)return; nav.__mkFinWatch=true;
+      new MutationObserver(function(){hideNav()}).observe(nav,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class']});
+    }catch(e){}
+  }
+  function decorate(){
+    try{
+      if(typeof page==='undefined'||page!=='officeAccounts')return;
+      const head=document.querySelector('#app .pagehead'); if(!head)return;
+      const actions=head.querySelector('.actions'); if(!actions)return;
+      if(!actions.querySelector('[data-mk-doors]')){
+        const row=document.createElement('div'); row.setAttribute('data-mk-doors','1');
+        row.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px';
+        const mk=(label,pg,show)=>{ if(!show)return; const b=document.createElement('button'); b.type='button'; b.className='btn light'; b.style.cssText=BT; b.textContent=label;
+          b.onclick=ev=>{ev.stopPropagation();try{page=pg;render()}catch(e){}}; row.appendChild(b); };
+        mk('📥 دفتر الوارد','income',isAdm());
+        mk('🧾 مصروفات الشغل','accounts',true);
+        mk('💼 أتعاب الموكلين','clientfees',canManage());
+        actions.insertBefore(row,actions.firstChild);
+      }
+      const mv=[...actions.querySelectorAll('button')].find(b=>/تسجيل حركة مالية/.test(b.textContent));
+      if(mv){
+        if(isAdm()&&!actions.querySelector('[data-mk-income]')){
+          const ib=document.createElement('button'); ib.type='button'; ib.className='btn goldbtn'; ib.setAttribute('data-mk-income','1'); ib.textContent='+ تسجيل وارد';
+          ib.onclick=ev=>{ev.stopPropagation();try{openForm('income')}catch(e){}};
+          actions.insertBefore(ib,mv);
+        }
+        mv.textContent='+ تسجيل منصرف';
+        mv.onclick=ev=>{ev.stopPropagation();try{openForm('transaction')}catch(e){}};
+      }
+    }catch(e){}
+  }
+  // The money-movement form records spending only; income goes through the income form (duplicate guard + void log).
+  try{
+    const orig=window.openForm;
+    if(typeof orig==='function'&&!orig.__mkFinWrapped){
+      const wrapped=function(t){
+        const r=orig.apply(this,arguments);
+        try{
+          if(t==='transaction'){
+            const sel=document.querySelector('#formFields select[name="kind"]');
+            if(sel){ const opt=[...sel.options].find(o=>String(o.value||o.textContent).trim()==='وارد'); if(opt)opt.remove(); sel.value='منصرف'; }
+          }
+        }catch(e){}
+        return r;
+      };
+      wrapped.__mkFinWrapped=true; window.openForm=wrapped;
+    }
+  }catch(e){}
+  function run(){try{watchNav();hideNav();decorate()}catch(e){}}
+  window.__mkFinHideNav=hideNav;
+  window.__mkAfterRenderExtras=window.__mkAfterRenderExtras||[];
+  window.__mkAfterRenderExtras.push(run);
+  setTimeout(run,600); setTimeout(run,2000);
+})();
