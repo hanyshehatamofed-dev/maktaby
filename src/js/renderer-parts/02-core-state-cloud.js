@@ -136,7 +136,17 @@ function mergeFinancialSources(legacySharedData,dedicatedFinancialData){
 }
 // Atomic state persistence: the database function validates all expected revisions under one transaction.
 function stateConflictError(){return new Error('تعارض في تحديث البيانات: جهاز آخر حفظ تغييرات أحدث. لم نستبدل بياناته. أعد تحميل البيانات ثم أعد تنفيذ تعديلك.');}
+function __mkTrimState(v){
+ if(Array.isArray(v))return v.map(__mkTrimState);
+ if(v&&typeof v==='object'){const o={};for(const k in v){const x=__mkTrimState(v[k]);if(x===''||x==null||(Array.isArray(x)&&x.length===0))continue;o[k]=x;}return o;}
+ return v;
+}
+function __mkPayloadStamp(o){const t=JSON.stringify(o);let h=0;for(let i=0;i<t.length;i+=97){h=(h*31+t.charCodeAt(i))|0;}return t.length+':'+h;}
+let __mkLastEmployeeStamp=null;
 async function callAtomicStateSave({shared=null,employee=null,financial=null}={}){
+ if(shared!==null)shared=__mkTrimState(shared);
+ if(employee!==null){employee=__mkTrimState(employee);const st=__mkPayloadStamp(employee);if(st===__mkLastEmployeeStamp)employee=null;else __mkLastEmployeeStamp=st;}
+
  if(financial!==null&&!isAdmin())throw new Error('حفظ السجل المالي متاح للمدير فقط.');
  const result=await sb.rpc('maktaby_save_state_atomic',{
    p_shared_data:shared,
