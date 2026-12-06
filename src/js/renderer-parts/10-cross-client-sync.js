@@ -53,8 +53,7 @@
     }catch(e){}
     queueRefresh(table);
   }
-  window.__mkQueueStateRefresh=queueStateRefresh;
-  // Replace the previous fire-and-forget realtime setup with status-aware subscriptions.
+    // Replace the previous fire-and-forget realtime setup with status-aware subscriptions.
   window.startRealtime=function(){
     try{if(realtimeChannel)sb.removeChannel(realtimeChannel);}catch{}
     realtimeChannel=sb.channel('maktaby-pro10-live')
