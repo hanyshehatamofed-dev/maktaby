@@ -2459,18 +2459,21 @@
   const canManage=()=>{try{return typeof canManageOffice==='function'&&canManageOffice()}catch(e){return false}};
   const isEmp=()=>{try{return typeof isEmployee==='function'&&isEmployee()}catch(e){return false}};
   const BT='border:1px solid #dbe3ee;background:#fff;border-radius:8px;padding:7px 12px;font-family:inherit;cursor:pointer';
-  function hideOne(sel){
+  function forceHidden(el){
     try{
-      const el=document.querySelector('#nav '+sel); if(!el)return;
-      el.style.setProperty('display','none','important');
-      if(getComputedStyle(el).display!=='none') el.remove();
+      if(!el)return;
+      if(el.style.getPropertyValue('display')!=='none'||el.style.getPropertyPriority('display')!=='important')el.style.setProperty('display','none','important');
     }catch(e){}
+  }
+  function hideOne(sel){
+    try{ forceHidden(document.querySelector('#nav '+sel)); }catch(e){}
   }
   function hideNav(){ hideOne('[data-page="income"]'); hideOne('[data-page="clientfees"]'); if(!canManage()) hideOne('[data-page="officeAccounts"]'); if(!isAdm()&&!isEmp()) hideOne('[data-page="payroll"]'); }
   function watchNav(){
     try{
       const nav=document.getElementById('nav'); if(!nav||nav.__mkFinWatch)return; nav.__mkFinWatch=true;
-      new MutationObserver(function(){hideNav()}).observe(nav,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class']});
+      var queued=false;
+      new MutationObserver(function(){if(queued)return;queued=true;var run=function(){queued=false;hideNav();};try{requestAnimationFrame(run);}catch(e){setTimeout(run,16);}}).observe(nav,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class']});
     }catch(e){}
   }
   function decorate(){
@@ -2552,12 +2555,14 @@
     for(const h of HUBS){ if(!h.show())continue; if(h.tabs().some(function(t){return t[0]===pg}))return h; }
     return null;
   }
-  function hideOne(sel){
+  function forceHidden(el){
     try{
-      const el=document.querySelector('#nav '+sel);if(!el)return;
-      el.style.setProperty('display','none','important');
-      if(getComputedStyle(el).display!=='none')el.remove();
+      if(!el)return;
+      if(el.style.getPropertyValue('display')!=='none'||el.style.getPropertyPriority('display')!=='important')el.style.setProperty('display','none','important');
     }catch(e){}
+  }
+  function hideOne(sel){
+    try{ forceHidden(document.querySelector('#nav '+sel)); }catch(e){}
   }
   // Bug A: the stylesheet forces .nav button{display:flex!important}, which beats a plain inline
   // display:none, so items the app means to hide stay visible. Force every such item back to hidden.
@@ -2565,7 +2570,7 @@
     try{
       const nav=document.getElementById('nav');if(!nav)return;
       nav.querySelectorAll('button').forEach(function(b){
-        if(b.style.display==='none'&&getComputedStyle(b).display!=='none')b.style.setProperty('display','none','important');
+        if(b.style.getPropertyValue('display')==='none'&&b.style.getPropertyPriority('display')!=='important')b.style.setProperty('display','none','important');
       });
     }catch(e){}
   }
