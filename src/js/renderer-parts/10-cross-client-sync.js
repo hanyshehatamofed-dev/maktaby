@@ -41,16 +41,28 @@
       }
     },700);
   },true);
-  // Replace the previous fire-and-forget realtime setup with status-aware subscriptions.
+  // A realtime echo of our own save is not a change: the server revision already equals the one
+  // we hold locally. Skipping that echo saves a full state download (~1.2 s, ~855 KB) per save.
+  // When the event carries no revision we fall back to a short time window after our own save.
+  function queueStateRefresh(table,payload){
+    try{
+      const nv=payload&&payload.new&&payload.new.updated_at;
+      const ours=(typeof cloudStateVersions!=='undefined'&&cloudStateVersions)?cloudStateVersions[table]:null;
+      if(nv){if(ours&&nv===ours)return;}
+      else if(window.__mkSelfSaveAt&&Date.now()-window.__mkSelfSaveAt<4000)return;
+    }catch(e){}
+    queueRefresh(table);
+  }
+    // Replace the previous fire-and-forget realtime setup with status-aware subscriptions.
   window.startRealtime=function(){
     try{if(realtimeChannel)sb.removeChannel(realtimeChannel);}catch{}
     realtimeChannel=sb.channel('maktaby-pro10-live')
-      .on('postgres_changes',{event:'*',schema:'public',table:'office_shared_state'},()=>queueRefresh('office_shared_state'))
-      .on('postgres_changes',{event:'*',schema:'public',table:'employee_shared_state'},()=>queueRefresh('employee_shared_state'))
+      .on('postgres_changes',{event:'*',schema:'public',table:'office_shared_state'},(p)=>queueStateRefresh('office_shared_state',p))
+      .on('postgres_changes',{event:'*',schema:'public',table:'employee_shared_state'},(p)=>queueStateRefresh('employee_shared_state',p))
       .on('postgres_changes',{event:'*',schema:'public',table:'expenses'},()=>queueRefresh('expenses'))
       .on('postgres_changes',{event:'*',schema:'public',table:'wallet_transactions'},()=>queueRefresh('wallet_transactions'))
       .on('postgres_changes',{event:'*',schema:'public',table:'client_documents'},()=>queueRefresh('client_documents'))
-      .on('postgres_changes',{event:'*',schema:'public',table:'office_financial_state'},()=>queueRefresh('office_financial_state'))
+      .on('postgres_changes',{event:'*',schema:'public',table:'office_financial_state'},(p)=>queueStateRefresh('office_financial_state',p))
       .on('postgres_changes',{event:'*',schema:'public',table:'approval_requests'},()=>{queueRefresh('approval_requests');if(typeof refreshApprovalRequests==='function')refreshApprovalRequests(false).catch(()=>{});})
       .subscribe((state)=>{
         if(state==='SUBSCRIBED'){status('اتصال مباشر — المزامنة الفورية مفعّلة ✓');queueRefresh('realtime-connected',100);}
