@@ -11,7 +11,7 @@
 <link rel="manifest" href="/manifest.json"/>
 <link rel="apple-touch-icon" href="/assets/pwa-icon-192.png"/>
 <meta name="maktaby-product" content="MAKTABY PRO 10"/>
-<meta name="maktaby-version" content="10.13.0"/>
+<meta name="maktaby-version" content="12.0.0"/>
 <title>مكتبي للمحاماة | MAKTABY PRO 10</title>
 
 
@@ -48,7 +48,7 @@ const jsAssets = import.meta.glob('./js/*.js', { eager: true, query: '?url', imp
 const cssAssets = import.meta.glob('./css/*.css', { eager: true, query: '?url', import: 'default' });
 function builtAsset(path) { const key = `./${path}`; return jsAssets[key] || cssAssets[key] || path; }
 window.MAKTABY_ASSET_URL = builtAsset;
-/* MAKTABY 10.13.0 boot: defer optional UI modules until first use. */
+/* MAKTABY 12.0.0 boot: defer optional UI modules until first use. */
 (function(){
   'use strict';
   const errorBox=document.getElementById('loginError');
@@ -103,7 +103,7 @@ window.MAKTABY_ASSET_URL = builtAsset;
     });
   };
   function startCore(){
-    return loadScript('js/maktaby-store.js').then(()=>loadScript('js/maktaby-task-archive.js')).then(()=>loadScript('js/weekly-overview.js')).then(()=>loadScript('js/renderer.js')).then(()=>loadScript('js/maktaby-nav-hide-fees.js').catch(e=>{console.warn('MAKTABY nav hide unavailable:',e);})).then(()=>loadScript('js/maktaby-office-extras.js').catch(e=>{console.warn('MAKTABY office extras unavailable:',e);})).then(()=>loadScript('js/maktaby-tasks-board-link.js').catch(e=>{console.warn('MAKTABY tasks board link unavailable:',e);})).then(()=>{
+    return loadScript('js/maktaby-store.js').then(()=>loadScript('js/maktaby-task-archive.js')).then(()=>loadScript('js/weekly-overview.js')).then(()=>loadScript('js/renderer.js')).then(()=>loadScript('js/maktaby-nav-hide-fees.js').catch(e=>{console.warn('MAKTABY nav hide unavailable:',e);})).then(()=>loadScript('js/maktaby-doc-bundle.js').catch(e=>{console.warn('MAKTABY doc bundle unavailable:',e);})).then(()=>loadScript('js/maktaby-office-extras.js').catch(e=>{console.warn('MAKTABY office extras unavailable:',e);})).then(()=>loadScript('js/maktaby-tasks-board-link.js').catch(e=>{console.warn('MAKTABY tasks board link unavailable:',e);})).then(()=>{
       // Large business features are separate classic-script bundles and are fetched only on first navigation.
       const featurePromises=new Map();
       function loadFeature(key,src,label){
