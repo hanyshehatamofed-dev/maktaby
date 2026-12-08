@@ -2540,8 +2540,8 @@
   const HUBS=[
     {id:'clientsHub',label:'العملاء',show:()=>true,
      tabs:()=>{const t=[['clients','العملاء']];if(canManage()){t.push(['crm','العملاء المحتملون']);t.push(['crmBoard','لوحة المراحل']);}return t;}},
-    {id:'annHub',label:'الإعلانات وأرقام الحصر',show:()=>true,
-     tabs:()=>{const t=[['announcements','الإعلانات']];if(canEnum())t.push(['enumerations','أرقام الحصر']);return t;}},
+    {id:'annHub',label:'المهام والإعلانات',show:()=>true,
+     tabs:()=>{const t=[['tasks','المهام الإدارية'],['announcements','الإعلانات']];if(canEnum())t.push(['enumerations','أرقام الحصر']);return t;}},
     {id:'teamHub',label:'الفريق',show:()=>true,
      tabs:()=>{const t=[['employees','شركاء النجاح'],['achievements','الإنجازات']];if(isAdm())t.push(['staffAdmin','الحسابات والصلاحيات']);return t;}},
     {id:'logHub',label:'السجل والأرشيف',show:()=>true,
@@ -2549,7 +2549,7 @@
     {id:'reportsHub',label:'التقارير والإحصائيات',show:()=>canManage(),
      tabs:()=>[['reports','التقارير'],['legalCalculator','حاسبة الرسوم والفوائد']]}
   ];
-  const BASE_REPLACED=['clients','crm','crmBoard','announcements','enumerations','employees','achievements','staffAdmin','archive','auditTrail','reports'];
+  const BASE_REPLACED=['clients','crm','crmBoard','tasks','announcements','enumerations','employees','achievements','staffAdmin','archive','auditTrail','reports'];
   function replaced(){return canManage()?BASE_REPLACED.concat(['legalCalculator']):BASE_REPLACED.slice();}
   function hubFor(pg){
     for(const h of HUBS){ if(!h.show())continue; if(h.tabs().some(function(t){return t[0]===pg}))return h; }
