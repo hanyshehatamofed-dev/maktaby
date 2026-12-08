@@ -102,8 +102,46 @@ window.MAKTABY_ASSET_URL = builtAsset;
       alert('تعذر فتح الخط الزمني. حدّث الصفحة تحديثًا كاملاً، وإذا استمرت المشكلة أرسل لنا رسالة الخطأ.');
     });
   };
+  // The sidebar hub entries must exist from the first paint, so they are built here from the
+  // same table the office-extras bundle uses later. Extras re-binds the same buttons when it
+  // loads, so nothing shifts on screen.
+  function buildEarlyNav(){
+    try{
+      const nav=document.getElementById('nav');if(!nav)return;
+      const isAdm=()=>{try{return typeof isAdmin==='function'&&isAdmin()}catch(e){return false}};
+      const canManage=()=>{try{return typeof canManageOffice==='function'&&canManageOffice()}catch(e){return false}};
+      const canEnum=()=>{try{return typeof canViewEnumerations==='function'&&canViewEnumerations()}catch(e){return false}};
+      const HUBS=[
+        {id:'clientsHub',label:'العملاء',show:()=>true,tabs:()=>{const t=[['clients','العملاء']];if(canManage()){t.push(['crm','العملاء المحتملون']);t.push(['crmBoard','لوحة المراحل']);}return t;}},
+        {id:'annHub',label:'المهام والإعلانات',show:()=>true,tabs:()=>{const t=[['tasks','المهام الإدارية'],['announcements','الإعلانات']];if(canEnum())t.push(['enumerations','أرقام الحصر']);return t;}},
+        {id:'teamHub',label:'الفريق',show:()=>true,tabs:()=>{const t=[['employees','شركاء النجاح'],['achievements','الإنجازات']];if(isAdm())t.push(['staffAdmin','الحسابات والصلاحيات']);return t;}},
+        {id:'logHub',label:'السجل والأرشيف',show:()=>true,tabs:()=>[['archive','الأرشيف'],['auditTrail','سجل النشاطات']]},
+        {id:'reportsHub',label:'التقارير والإحصائيات',show:()=>canManage(),tabs:()=>[['reports','التقارير'],['legalCalculator','حاسبة الرسوم والفوائد']]}
+      ];
+      const replacedPages=()=>['clients','crm','crmBoard','tasks','announcements','enumerations','employees','achievements','staffAdmin','archive','auditTrail','reports'].concat(canManage()?['legalCalculator']:[]);
+      HUBS.forEach(h=>{
+        if(!h.show())return;
+        let b=nav.querySelector('[data-page="'+h.id+'"]');
+        if(!b){
+          b=document.createElement('button');b.type='button';b.dataset.page=h.id;b.textContent=h.label;
+          const tabs=h.tabs().map(t=>t[0]);
+          let anchorEl=null;
+          for(const pg of replacedPages()){if(tabs.indexOf(pg)<0)continue;const el=nav.querySelector('[data-page="'+pg+'"]');if(el){anchorEl=el;break;}}
+          if(anchorEl&&anchorEl.parentNode===nav)nav.insertBefore(b,anchorEl);else nav.appendChild(b);
+        }
+        b.onclick=ev=>{ev.preventDefault();ev.stopPropagation();try{openPage(h.tabs()[0][0]);}catch(e){}};
+      });
+      replacedPages().forEach(pg=>{const el=nav.querySelector('[data-page="'+pg+'"]');if(el)el.style.setProperty('display','none','important');});
+      if(!nav.__mkHideWatch){
+        nav.__mkHideWatch=1;
+        const rehide=()=>{try{replacedPages().forEach(pg=>{const el=nav.querySelector('[data-page="'+pg+'"]');if(el&&el.style.getPropertyValue('display')!=='none')el.style.setProperty('display','none','important');});}catch(e){}};
+        try{new MutationObserver(rehide).observe(nav,{subtree:true,childList:true,attributes:true,attributeFilter:['style','class','hidden']});}catch(e){}
+      }
+    }catch(e){}
+  }
   function startCore(){
-    return loadScript('js/maktaby-store.js').then(()=>loadScript('js/maktaby-task-archive.js')).then(()=>loadScript('js/weekly-overview.js')).then(()=>loadScript('js/renderer.js')).then(()=>loadScript('js/maktaby-nav-hide-fees.js').catch(e=>{console.warn('MAKTABY nav hide unavailable:',e);})).then(()=>loadScript('js/maktaby-doc-bundle.js').catch(e=>{console.warn('MAKTABY doc bundle unavailable:',e);}).then(()=>loadScript('js/maktaby-case-forms.js').catch(e=>{console.warn('MAKTABY case forms unavailable:',e);}))).then(()=>loadScript('js/maktaby-office-extras.js').catch(e=>{console.warn('MAKTABY office extras unavailable:',e);})).then(()=>loadScript('js/maktaby-tasks-board-link.js').catch(e=>{console.warn('MAKTABY tasks board link unavailable:',e);})).then(()=>{
+    return loadScript('js/maktaby-store.js').then(()=>loadScript('js/maktaby-task-archive.js')).then(()=>loadScript('js/weekly-overview.js')).then(()=>loadScript('js/renderer.js')).then(()=>loadScript('js/maktaby-nav-hide-fees.js').catch(e=>{console.warn('MAKTABY nav hide unavailable:',e);})).then(()=>{
+      buildEarlyNav();
       // Large business features are separate classic-script bundles and are fetched only on first navigation.
       const featurePromises=new Map();
       function loadFeature(key,src,label){
@@ -183,6 +221,30 @@ window.MAKTABY_ASSET_URL = builtAsset;
         });
         nav.appendChild(legalButton);
       }
+      buildEarlyNav();setTimeout(buildEarlyNav,300);setTimeout(buildEarlyNav,1200);
+      // Heavy optional bundles (document generation, case forms, office extras, tasks board link)
+      // are not needed to show the first screen. They load after the app is interactive, and
+      // immediately on the first click/keypress if the user gets there first.
+      const deferredChain=[
+        ['js/maktaby-doc-bundle.js','doc bundle'],
+        ['js/maktaby-case-forms.js','case forms'],
+        ['js/maktaby-office-extras.js','office extras'],
+        ['js/maktaby-tasks-board-link.js','tasks board link']
+      ];
+      let deferredPromise=null;
+      const runDeferred=()=>{
+        if(deferredPromise)return deferredPromise;
+        deferredPromise=deferredChain.reduce((acc,item)=>acc.then(()=>loadScript(item[0]).catch(e=>{console.warn('MAKTABY '+item[1]+' unavailable:',e);})),Promise.resolve());
+        return deferredPromise;
+      };
+      window.MAKTABY_DEFERRED_READY=runDeferred;
+      const afterFirstPaint=()=>{
+        if('requestIdleCallback' in window){requestIdleCallback(()=>runDeferred(),{timeout:2000});}
+        else setTimeout(()=>runDeferred(),700);
+      };
+      if(document.readyState==='complete')afterFirstPaint();
+      else window.addEventListener('load',afterFirstPaint,{once:true});
+      ['pointerdown','keydown'].forEach(ev=>window.addEventListener(ev,()=>runDeferred(),{once:true,passive:true,capture:true}));
     });
   }
   loadSupabase().then(()=>{
