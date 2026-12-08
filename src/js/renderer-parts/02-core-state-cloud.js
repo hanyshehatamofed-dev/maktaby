@@ -189,11 +189,11 @@ function __mkTrimState(v){
 function __mkPayloadStamp(o){const t=JSON.stringify(o);let h=0;for(let i=0;i<t.length;i+=97){h=(h*31+t.charCodeAt(i))|0;}return t.length+':'+h;}
 let __mkLastEmployeeStamp=null;
 let __mkServerSnapshot=null;
-function __mkSnapshotOf(p){const o={};for(const k in p){const t=__mkTrimState(p[k]);if(t===undefined||t===null)continue;o[k]=JSON.stringify(t);}return o;}
+function __mkSnapshotOf(p){const o={};for(const k in p){if(p[k]===undefined||p[k]===null)continue;o[k]=JSON.stringify(p[k]);}return o;}
 function __mkRememberServerState(sec,sharedVal,employeeVal){
  __mkServerSnapshot=__mkServerSnapshot||{};
- if(sharedVal!==undefined){__mkServerSnapshot.shared=__mkServerSnapshot.shared||{};__mkServerSnapshot.shared[sec]=JSON.stringify(__mkTrimState(sharedVal));}
- if(employeeVal!==undefined){__mkServerSnapshot.employee=__mkServerSnapshot.employee||{};__mkServerSnapshot.employee[sec]=JSON.stringify(__mkTrimState(employeeVal));}
+ if(sharedVal!==undefined){__mkServerSnapshot.shared=__mkServerSnapshot.shared||{};__mkServerSnapshot.shared[sec]=JSON.stringify(sharedVal);}
+ if(employeeVal!==undefined){__mkServerSnapshot.employee=__mkServerSnapshot.employee||{};__mkServerSnapshot.employee[sec]=JSON.stringify(employeeVal);}
 }
 function __mkChangedSections(prev,payload){const out=[];for(const k in payload){const t=__mkTrimState(payload[k]);if(t===undefined||t===null)continue;const j=JSON.stringify(t);if(!prev){out.push([k,t]);continue;}if(prev[k]===undefined&&(j==='[]'||j==='{}'))continue;if(prev[k]!==j)out.push([k,t]);}return out;}
 async function __mkSaveDelta(shared,employee){
