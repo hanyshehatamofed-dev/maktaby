@@ -148,11 +148,15 @@ let editingPoaIndex = null;
     const list=db.powerOfAttorneys.filter(x=>!q||[x.serial,x.name,x.poaNumber,x.year,x.office,x.notes].some(v=>String(v??'').toLocaleLowerCase('ar').includes(q)))
       .slice().sort((a,b)=>(Number(a.serial)||0)-(Number(b.serial)||0));
     const nextSerial=db.powerOfAttorneys.reduce((m,x)=>Math.max(m,Number(x.serial)||0),0)+1;
-    const rows=list.map(x=>{
+    // Speed: the register renders a page of rows instead of all of them.
+    // Building all 1070 rows produced a 561 KB innerHTML block (~125 ms of parsing).
+    const poaLimit=Math.max(100,Number(window.poaLimit)||200);
+    const shown=list.slice(0,poaLimit);
+    const rows=shown.map(x=>{
       const i=db.powerOfAttorneys.indexOf(x), photos=x.photos||[];
       return `<tr><td>${esc(String(x.serial??''))}</td><td><strong>${esc(x.name||'—')}</strong></td><td>${esc(x.poaNumber||'—')}</td><td>${esc(x.year||'—')}</td><td>${esc(x.office||'—')}</td><td>${esc(x.notes||'—')}</td><td>${photos.length}</td><td class="actions-cell">${canManageOffice()?`<button class="btn light" onclick="editPoaV69(${i})">تعديل</button><button class="btn danger" onclick="archivePoaV87(${i})">حذف</button><button class="btn light" onclick="document.getElementById('poaPhoto_${i}').click()">رفع صورة</button><input id="poaPhoto_${i}" type="file" accept="image/*,application/pdf" style="display:none" onchange="uploadPoaPhotoV69(${i},this)">`:''}${photos.length?`<button class="btn light" onclick="viewPoaPhotosV69(${i})">عرض المرفقات</button>`:''}</td></tr>`;
     });
-    $('#app').innerHTML=`<div class="pagehead"><div><h1>سجل التوكيلات</h1><div class="sub">قاعدة بيانات التوكيلات — ${db.powerOfAttorneys.length.toLocaleString('en-US')} سجل، مع الاحتفاظ بتكرار أرقام المسلسل كسجلات مستقلة.</div></div>${canManageOffice()?`<button class="btn goldbtn" onclick="addPoaV69(${nextSerial})">+ إضافة توكيل</button>`:''}</div><div class="toolbar" style="margin-bottom:12px"><input class="search" type="search" placeholder="ابحث بالاسم أو رقم التوكيل أو السنة أو مكتب التوثيق..." value="${esc(window.poaSearch||'')}" oninput="window.poaSearch=this.value;scheduleSearchRender()"><span class="badge">نتائج البحث: ${list.length}</span><button class="btn light" onclick="exportPoaCsvV69()">تصدير كشف CSV</button></div>${table(['المسلسل','الاسم','رقم التوكيل','السنة / التاريخ','مكتب التوثيق','ملاحظات','المرفقات','الإجراءات'],rows)}`;
+    $('#app').innerHTML=`<div class="pagehead"><div><h1>سجل التوكيلات</h1><div class="sub">قاعدة بيانات التوكيلات — ${db.powerOfAttorneys.length.toLocaleString('en-US')} سجل، مع الاحتفاظ بتكرار أرقام المسلسل كسجلات مستقلة.</div></div>${canManageOffice()?`<button class="btn goldbtn" onclick="addPoaV69(${nextSerial})">+ إضافة توكيل</button>`:''}</div><div class="toolbar" style="margin-bottom:12px"><input class="search" type="search" placeholder="ابحث بالاسم أو رقم التوكيل أو السنة أو مكتب التوثيق..." value="${esc(window.poaSearch||'')}" oninput="window.poaSearch=this.value;window.poaLimit=200;scheduleSearchRender()"><span class="badge">نتائج البحث: ${list.length}</span><button class="btn light" onclick="exportPoaCsvV69()">تصدير كشف CSV</button></div>${table(['المسلسل','الاسم','رقم التوكيل','السنة / التاريخ','مكتب التوثيق','ملاحظات','المرفقات','الإجراءات'],rows)}${list.length>shown.length?`<div style="margin:14px 0;text-align:center"><button class="btn light" type="button" onclick="window.poaLimit=${poaLimit+300};render()">عرض المزيد (${(list.length-shown.length).toLocaleString('en-US')} متبقي)</button></div>`:''}`;
     $('#topTitle').textContent='التوكيلات';
     document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.page==='poa'));
   };
@@ -208,4 +212,3 @@ let editingPoaIndex = null;
     const blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8;'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='سجل_التوكيلات.csv';a.click();URL.revokeObjectURL(a.href);
   };
 })();
-
