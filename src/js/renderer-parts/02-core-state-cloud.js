@@ -64,6 +64,51 @@ async function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify(db));rende
   alert('رفض الخادم حفظ هذا التعديل، فأعدنا القيمة على الشاشة كما كانت قبله. السبب: '+mkMsg);
  }else{setCloudStatus('تعذر المزامنة: '+mkMsg);console.error(e);alert('تم الحفظ محليًا، لكن تعذرت المزامنة مع الإنترنت: '+mkMsg);}}}
 function setCloudStatus(t){let el=document.getElementById('cloudStatus');if(el)el.textContent=t;}
+/* ---- Speed layer (v14): cheap freshness probe + financial change tracking ----
+   Polling used to download the whole office state on every cycle. These helpers
+   read only revision tokens and row counts, and remember them after every
+   accepted load/save, so a poll costs a few KB instead of the full state. */
+let __mkSyncMarkers=null,__mkMarkerSkips=0;
+const __mkMarkerSignature=(m)=>m?[m.office||'',m.employee||'',m.financial||'',m.expenses??'',m.documents??'',m.approvals??''].join('|'):null;
+function __mkRememberMarkers(m){if(m)__mkSyncMarkers=m;}
+function __mkTouchMarkers(partial){if(!__mkSyncMarkers||!partial)return;for(const k in partial){const v=partial[k];if(v!==undefined&&v!==null)__mkSyncMarkers[k]=v;}}
+async function mkFetchSyncMarkers(){
+ if(!currentUser)return null;
+ const staffOnly=currentUser.role==='employee';
+ try{
+  const requests=[];
+  if(!staffOnly)requests.push(sb.from('office_shared_state').select('updated_at').eq('id','main').maybeSingle());
+  requests.push(sb.from('employee_shared_state').select('updated_at').eq('id','main').maybeSingle());
+  let expensesQuery=sb.from('expenses').select('id',{count:'exact',head:true});
+  if(staffOnly)expensesQuery=expensesQuery.eq('employee_id',currentUser.id);
+  requests.push(expensesQuery);
+  requests.push(sb.from('client_documents').select('id',{count:'exact',head:true}));
+  if(!staffOnly)requests.push(sb.from('approval_requests').select('id',{count:'exact',head:true}));
+  if(isAdmin())requests.push(sb.from('office_financial_state').select('updated_at').eq('id','main').maybeSingle());
+  const results=await Promise.all(requests);
+  if(results.some(r=>r&&r.error))return null;
+  const at=i=>{const r=results[i];return r&&r.data?String(r.data.updated_at||''):'';};
+  const count=i=>{const r=results[i];return r?r.count:null;};
+  if(staffOnly)return {office:'',employee:at(0),financial:'',expenses:count(1),documents:count(2),approvals:null};
+  return {office:at(0),employee:at(1),financial:isAdmin()?at(5):'',expenses:count(2),documents:count(3),approvals:count(4)};
+ }catch(_){return null;}
+}
+async function mkStateIsStale(){
+ const fresh=await mkFetchSyncMarkers();
+ if(!fresh)return true;
+ if(!__mkSyncMarkers){__mkRememberMarkers(fresh);return false;}
+ if(__mkMarkerSignature(fresh)!==__mkMarkerSignature(__mkSyncMarkers)){__mkMarkerSkips=0;return true;}
+ __mkMarkerSkips++;
+ if(__mkMarkerSkips>=20){__mkMarkerSkips=0;return true;}
+ return false;
+}
+/* ---- Financial change tracking: the ledger is re-read and re-uploaded only
+   when its own rows changed, so an ordinary save no longer pays for it. ---- */
+const __mkFinancialKeys=['transactions','companyCustodies','companyCustodyTransactions','companyCustodyArchive','clientFeeAgreements','clientFeePayments','manualFeeExpenses','payrollSettings','payrollEntries','fixedCommitments'];
+let __mkFinancialFingerprint=null;
+function __mkFinancialSnapshot(){try{return JSON.stringify(__mkFinancialKeys.map(k=>db[k]||null));}catch(_){return null;}}
+function __mkRememberFinancialFingerprint(){__mkFinancialFingerprint=__mkFinancialSnapshot();}
+function __mkFinancialIsDirty(){const now=__mkFinancialSnapshot();return !__mkFinancialFingerprint||now!==__mkFinancialFingerprint;}
 function sharedPayload(){return {clients:db.clients||[],cases:db.cases||[],announcements:db.announcements||[],tasks:db.tasks||[],taskArchive:db.taskArchive||[],achievements:db.achievements||[],announcementArchive:db.announcementArchive||[],caseArchive:db.caseArchive||[],clientArchive:db.clientArchive||[],poaArchive:db.poaArchive||[],enumerations:db.enumerations||[],meta:db.meta||{},powerOfAttorneys:db.powerOfAttorneys||[],appealRules:db.appealRules||[],appealCalculations:db.appealCalculations||[],legalHolidays:db.legalHolidays||[]};}
 function employeePayload(){return {clients:(db.clients||[]).map(c=>({name:c.name,phone:c.phone||'',phone2:c.phone2||'',powerOfAttorneyNo:c.powerOfAttorneyNo||'',subject:c.subject||'',fees:'',notes:c.notes||''})),cases:(db.cases||[]).filter(c=>!c.archived).map(c=>({...c,caseId:c.caseId||c.id,result:c.result||c.decision||'',history:Array.isArray(c.history)?c.history:[]})),announcements:(db.announcements||[]).filter(a=>!a.archived).map(a=>({client:a.client,number:a.number,court:a.court,bailiff:a.bailiff,deliveryDate:a.deliveryDate,receivedDate:'',status:a.status||'قيد الإعلان',kind:a.kind,session:a.session})),tasks:db.tasks||[],taskArchive:db.taskArchive||[],achievements:db.achievements||[],enumerations:db.enumerations||[],meta:db.meta||{},powerOfAttorneys:db.powerOfAttorneys||[],appealRules:db.appealRules||[],appealCalculations:db.appealCalculations||[],legalHolidays:db.legalHolidays||[]};}
 // V9.5.0: Preserve financial rows and honor local updates/tombstones across cloud merges.
@@ -144,18 +189,18 @@ function __mkTrimState(v){
 function __mkPayloadStamp(o){const t=JSON.stringify(o);let h=0;for(let i=0;i<t.length;i+=97){h=(h*31+t.charCodeAt(i))|0;}return t.length+':'+h;}
 let __mkLastEmployeeStamp=null;
 let __mkServerSnapshot=null;
-function __mkSnapshotOf(p){const o={};for(const k in p){if(p[k]===undefined||p[k]===null)continue;o[k]=JSON.stringify(p[k]);}return o;}
+function __mkSnapshotOf(p){const o={};for(const k in p){const t=__mkTrimState(p[k]);if(t===undefined||t===null)continue;o[k]=JSON.stringify(t);}return o;}
 function __mkRememberServerState(sec,sharedVal,employeeVal){
  __mkServerSnapshot=__mkServerSnapshot||{};
- if(sharedVal!==undefined){__mkServerSnapshot.shared=__mkServerSnapshot.shared||{};__mkServerSnapshot.shared[sec]=JSON.stringify(sharedVal);}
- if(employeeVal!==undefined){__mkServerSnapshot.employee=__mkServerSnapshot.employee||{};__mkServerSnapshot.employee[sec]=JSON.stringify(employeeVal);}
+ if(sharedVal!==undefined){__mkServerSnapshot.shared=__mkServerSnapshot.shared||{};__mkServerSnapshot.shared[sec]=JSON.stringify(__mkTrimState(sharedVal));}
+ if(employeeVal!==undefined){__mkServerSnapshot.employee=__mkServerSnapshot.employee||{};__mkServerSnapshot.employee[sec]=JSON.stringify(__mkTrimState(employeeVal));}
 }
 function __mkChangedSections(prev,payload){const out=[];for(const k in payload){const t=__mkTrimState(payload[k]);if(t===undefined||t===null)continue;const j=JSON.stringify(t);if(!prev){out.push([k,t]);continue;}if(prev[k]===undefined&&(j==='[]'||j==='{}'))continue;if(prev[k]!==j)out.push([k,t]);}return out;}
 async function __mkSaveDelta(shared,employee){
  const prev=__mkServerSnapshot||{};
  const sh=shared?__mkChangedSections(prev.shared,shared):[];
  const em=employee?__mkChangedSections(prev.employee,employee):[];
- if(!sh.length&&!em.length){window.__mkSelfSaveAt=Date.now();return {};}
+ if(!sh.length&&!em.length){window.__mkSelfSaveAt=Date.now();__mkTouchMarkers({office:cloudStateVersions.office_shared_state,employee:cloudStateVersions.employee_shared_state,financial:cloudStateVersions.office_financial_state});return {};}
  const secs=[...new Set([...sh.map(x=>x[0]),...em.map(x=>x[0])])];
  if(secs.length>6)return null;
  let v={};
@@ -168,7 +213,7 @@ async function __mkSaveDelta(shared,employee){
   if(b&&v.employee_shared_state_updated_at)cloudStateVersions.employee_shared_state=v.employee_shared_state_updated_at;
   __mkRememberServerState(sec,a?a[1]:undefined,b?b[1]:undefined);
  }
- window.__mkSelfSaveAt=Date.now();
+ window.__mkSelfSaveAt=Date.now();__mkTouchMarkers({office:cloudStateVersions.office_shared_state,employee:cloudStateVersions.employee_shared_state,financial:cloudStateVersions.office_financial_state});
  return v;
 }
 async function callAtomicStateSave({shared=null,employee=null,financial=null}={}){
@@ -198,7 +243,7 @@ async function callAtomicStateSave({shared=null,employee=null,financial=null}={}
  if(financial!==null&&Object.prototype.hasOwnProperty.call(v,'office_financial_state_updated_at'))cloudStateVersions.office_financial_state=v.office_financial_state_updated_at;
  if(shared!==null){__mkServerSnapshot=__mkServerSnapshot||{};__mkServerSnapshot.shared=__mkSnapshotOf(shared);}
  if(employee!==null){__mkServerSnapshot=__mkServerSnapshot||{};__mkServerSnapshot.employee=__mkSnapshotOf(employee);}
- window.__mkSelfSaveAt=Date.now();
+ window.__mkSelfSaveAt=Date.now();__mkTouchMarkers({office:cloudStateVersions.office_shared_state,employee:cloudStateVersions.employee_shared_state,financial:cloudStateVersions.office_financial_state});
  return v;
 }
 async function persistFinancialStateAtomic(localState,errorPrefix='تعذر حفظ الحسابات'){
@@ -213,6 +258,7 @@ async function persistFinancialStateAtomic(localState,errorPrefix='تعذر حف
  await callAtomicStateSave({financial:payload});
  Object.assign(db,merged);
  localStorage.setItem(STORAGE_KEY,JSON.stringify(db));
+ __mkRememberFinancialFingerprint();
  return merged;
 }
 async function saveCloudState({persistLocal=true}={}){
@@ -220,7 +266,8 @@ async function saveCloudState({persistLocal=true}={}){
  // Only the admin may read/merge/write the financial state. Office managers
  // save shared + employee state without sending a financial payload to the RPC.
  let merged=null, financialPayload=null;
- if(isAdmin()){
+ // Speed: the ledger is read, merged and re-uploaded only when its own rows changed.
+ if(isAdmin()&&__mkFinancialIsDirty()){
    const current=await sb.from('office_financial_state').select('data,updated_at').eq('id','main').maybeSingle();
    if(current.error)throw new Error('تعذر قراءة الحسابات السحابية قبل الحفظ؛ أوقفنا الحفظ لحماية البيانات: '+current.error.message);
    if((current.data?.updated_at??null)!==cloudStateVersions.office_financial_state)throw stateConflictError();
@@ -230,6 +277,7 @@ async function saveCloudState({persistLocal=true}={}){
  }
  await callAtomicStateSave({shared:sharedPayload(),employee:employeePayload(),financial:financialPayload});
  if(merged)Object.assign(db,merged);
+ __mkRememberFinancialFingerprint();
  // save() already persisted the exact local snapshot before the network request.
  // Avoid a second synchronous full-database stringify/write on the common save path.
  if(persistLocal)localStorage.setItem(STORAGE_KEY,JSON.stringify(db));
@@ -385,6 +433,11 @@ async function loadCloudState(){
    try{await saveOperationalStateV10();__maktabyTaskArchiveMigrationPending=false;setCloudStatus(overdueTasksChanged?'تم إنشاء مهام الجلسات المنتهية ومزامنتها':'تمت مزامنة أرشيف المهام والإنجازات');}
    catch(syncErr){setCloudStatus('بيانات المهام محفوظة محليًا — المزامنة معلقة');console.warn('[MAKTABY overdue session tasks/archive migration]',syncErr);}
  }
+ // Speed layer: remember what the server holds so the next poll can be a cheap
+ // revision check and the next save can send only the sections that changed.
+ __mkRememberFinancialFingerprint();
+ try{__mkServerSnapshot={shared:__mkSnapshotOf(sharedPayload()),employee:__mkSnapshotOf(employeePayload())};}catch(_){__mkServerSnapshot=null;}
+ try{__mkRememberMarkers(await mkFetchSyncMarkers());}catch(_){}
  render();
 }
 // Performance hardening: collapse overlapping full refreshes into one in-flight
