@@ -20,6 +20,10 @@
     if(document.querySelector('#modal.show')){window.__maktabyCloudRefreshPending=true;return;}
     refreshInFlight=true;
     try{
+      // Cheap revision check first: download the office state only when the server
+      // actually moved. A quiet poll now costs a few KB instead of the whole state.
+      const stale=(typeof mkStateIsStale==='function')?await mkStateIsStale():true;
+      if(!stale){lastSuccessfulSync=Date.now();status('متصل ومتزامن ✓');return;}
       status('جارٍ تحديث البيانات من السحابة…');
       await loadCloudState();
       lastSuccessfulSync=Date.now();
@@ -82,7 +86,6 @@
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)queueRefresh('app-visible',100);});
   window.addEventListener('focus',()=>queueRefresh('window-focus',100));
   // Expose a harmless diagnostic for support; it contains no client or financial data.
-  window.MAKTABY_SYNC_DIAGNOSTICS=()=>({version:SYNC_VERSION,online:navigator.onLine,lastSuccessfulSync:lastSuccessfulSync?new Date(lastSuccessfulSync).toISOString():null,realtimeActive:!!realtimeChannel});
+  window.MAKTABY_SYNC_DIAGNOSTICS=()=>({version:SYNC_VERSION,online:navigator.onLine,lastSuccessfulSync:lastSuccessfulSync?new Date(lastSuccessfulSync).toISOString():null,realtimeActive:!!realtimeChannel,freshnessProbe:typeof __mkMarkerSignature==='function'?__mkMarkerSignature(__mkSyncMarkers):null,skippedFullLoads:typeof __mkMarkerSkips==='number'?__mkMarkerSkips:null});
 })();
-
 
