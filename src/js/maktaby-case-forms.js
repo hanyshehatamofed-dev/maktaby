@@ -125,6 +125,23 @@
     return false;
   }
 
+  // قرار إعادة الإعلان: في منطوق الجلسة أو سبب التأجيل أو أي جلسة في السجل.
+  function hasReAnnounceDecision(c) {
+    if (!c) return false;
+    var probes = [c.result, c.adjournment, c.notes];
+    var h = Array.isArray(c.history) ? c.history : [];
+    for (var i = 0; i < h.length; i++) {
+      if (!h[i]) continue;
+      probes.push(h[i].decision, h[i].reason, h[i].subject);
+    }
+    for (var k = 0; k < probes.length; k++) {
+      var n = norm(probes[k]);
+      if (!n) continue;
+      if (n.indexOf('اعاده الاعلان') !== -1 || n.indexOf('اعاده اعلان') !== -1) return true;
+    }
+    return false;
+  }
+
   /* ---------- الترويسة المحفوظة على الجهاز ---------- */
 
   function readDefaults() {
@@ -602,7 +619,16 @@
       if (!(idx >= 0)) return;
       var c = caseAt(idx);
       if (!c) return;
-      if (!actions.querySelector('#mkReAnnounceBtn')) actions.appendChild(makeButton('mkReAnnounceBtn', 'توليد إعادة إعلان', 're'));
+      var reBtn = actions.querySelector('#mkReAnnounceBtn');
+      var emph = hasReAnnounceDecision(c);
+      if (!reBtn) {
+        reBtn = makeButton('mkReAnnounceBtn', 'توليد إعادة إعلان', 're');
+        actions.appendChild(reBtn);
+      }
+      reBtn.className = emph ? 'btn goldbtn' : 'btn light';
+      reBtn.title = emph
+        ? 'قرار الجلسة/السجل يتضمن إعادة إعلان — اضغط لتوليد الإعلان ببيانات هذه الجلسة'
+        : 'توليد إعلان بصحيفة دعوى لإعادة الإعلان من بيانات هذه الجلسة';
       var tah = actions.querySelector('#mkTaharriBtn');
       if (isFamilyCase(c)) {
         if (!tah) actions.appendChild(makeButton('mkTaharriBtn', 'توليد تحرى', 'taharri'));
@@ -649,6 +675,7 @@
   window.MK_CASE_FORMS_V13 = {
     version: VERSION,
     isFamilyCase: isFamilyCase,
+    hasReAnnounceDecision: hasReAnnounceDecision,
     previousSession: previousSession,
     numberOnly: numberOnly,
     yearFrom: yearFrom,
