@@ -52,6 +52,23 @@
     if (Array.isArray(raw)) return raw.map(str).filter(Boolean);
     return str(raw).split(/\r?\n|،|,/).map(str).filter(Boolean);
   }
+  // صيغة التاريخ في هذه النماذج يوم/شهر/سنة (مصر)، لا تعتمد على لغة المتصفح.
+  function toISO(val) {
+    var s = str(val).replace(/\s+/g, '');
+    if (!s) return '';
+    var m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    var y, mo, d;
+    if (m) { y = Number(m[1]); mo = Number(m[2]); d = Number(m[3]); }
+    else {
+      m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+      if (!m) return '';
+      d = Number(m[1]); mo = Number(m[2]); y = Number(m[3]);
+    }
+    if (!(y >= 1900 && y <= 2200) || !(mo >= 1 && mo <= 12) || !(d >= 1 && d <= 31)) return '';
+    var dt = new Date(y, mo - 1, d);
+    if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return '';
+    return y + '-' + (mo < 10 ? '0' : '') + mo + '-' + (d < 10 ? '0' : '') + d;
+  }
   function dmy(val) {
     var s = str(val);
     var m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -71,8 +88,10 @@
   function datePhrase(val) {
     var s = str(val);
     if (!s) return DOT_LINE;
-    var wd = weekdayAr(s);
-    return (wd ? wd + ' الموافق ' : '') + dmy(s);
+    var iso = toISO(s);
+    if (!iso) return s;                       // نص غير مفهوم: يُطبع كما كتبه المستخدم
+    var wd = weekdayAr(iso);
+    return (wd ? wd + ' الموافق ' : '') + dmy(iso);
   }
   function yearFrom(c) {
     var n = str(c && c.number).match(/(19|20)\d{2}/);
@@ -391,15 +410,15 @@
         ['court', 'المحكمة', 'text'],
         ['circuit', 'الدائرة', 'text'],
         ['courtPremises', 'مقر المحكمة (الكائن مقرها فى)', 'text', 1],
-        ['prevDate', 'تاريخ جلسة التأجيل', 'date'],
-        ['newDate', 'تاريخ الجلسة الجديدة', 'date'],
+        ['prevDate', 'تاريخ جلسة التأجيل (يوم/شهر/سنة)', 'dtext'],
+        ['newDate', 'تاريخ الجلسة الجديدة (يوم/شهر/سنة)', 'dtext'],
         ['lawyer', 'اسم المحامي الموقّع', 'text'],
         ['lawyers', 'أسماء السادة المحامين (ترويسة)', 'area', 1]
       ];
     }
     return [
-      ['prosecution', 'النيابة (جهة التحرى)', 'text'],
-      ['station', 'مأمور قسم', 'text'],
+      ['prosecution', 'اسم النيابة فقط (تُطبع: نيابة … لشئون الأسرة)', 'text'],
+      ['station', 'اسم القسم فقط (تُطبع: مأمور قسم …)', 'text'],
       ['subject', 'نوع الدعوى / موضوعها', 'text', 1],
       ['client', 'المدعية', 'text'],
       ['opponents', 'المدعى عليه', 'text'],
@@ -407,8 +426,8 @@
       ['number', 'رقم الدعوى', 'text'],
       ['year', 'سنة الدعوى', 'text'],
       ['court', 'المحكمة', 'text'],
-      ['prevDate', 'تاريخ جلسة التصريح بالتحرى', 'date'],
-      ['newDate', 'الجلسة المطلوب الرد قبلها', 'date']
+      ['prevDate', 'تاريخ جلسة التصريح بالتحرى (يوم/شهر/سنة)', 'dtext'],
+      ['newDate', 'الجلسة المطلوب الرد قبلها (يوم/شهر/سنة)', 'dtext']
     ];
   }
 
@@ -419,8 +438,9 @@
       var control;
       if (type === 'area') {
         control = '<textarea rows="2" data-mkf="' + key + '" placeholder="' + escA(DOTS) + '">' + escA(val) + '</textarea>';
-      } else if (type === 'date') {
-        control = '<input type="date" data-mkf="' + key + '" value="' + escA(val) + '">';
+      } else if (type === 'dtext') {
+        control = '<input type="text" inputmode="numeric" autocomplete="off" data-mkf="' + key + '" value="' + escA(dmy(val)) +
+          '" placeholder="يوم/شهر/سنة — 14/12/2026"><small class="mkcf-hint" data-mkcf-hint="' + key + '"></small>';
       } else {
         control = '<input type="text" data-mkf="' + key + '" value="' + escA(val) + '" placeholder="' + escA(DOTS) + '">';
       }
@@ -437,7 +457,7 @@
       '<div class="mkcf-grid">' + fieldsHtml(kind, f) + '</div>' +
       '<div class="mkcf-text"><div class="mkcf-text-head"><b>نص المستند (قابل للتعديل قبل الطباعة)</b><button type="button" class="mkcf-regen" data-mkcf-regen="1">↻ توليد النص من البيانات</button></div>' +
       '<textarea id="mkcfBody" rows="16" spellcheck="true"></textarea></div>' +
-      '<div class="mkcf-note">الحقول غير المسجلة تظهر في المستند كأقواس منقّطة، وخانات المحضر تبقى فارغة دائمًا. العنوان ورقم الموبايل ومقر المحكمة تُحفظ مع القضية بعد التوليد، والترويسة تُحفظ على هذا الجهاز.</div>' +
+      '<div class="mkcf-note">التواريخ تُكتب وتُطبع بصيغة يوم/شهر/سنة. الحقول غير المسجلة تظهر في المستند كأقواس منقّطة، وخانات المحضر تبقى فارغة دائمًا. العنوان ورقم الموبايل ومقر المحكمة تُحفظ مع القضية بعد التوليد، والترويسة تُحفظ على هذا الجهاز.</div>' +
       '<div class="mkcf-foot">' +
       '<button type="button" class="mkcf-primary" data-mkcf-print="1">طباعة / PDF</button>' +
       '<button type="button" class="mkcf-second" data-mkcf-word="1">تصدير Word</button>' +
@@ -462,6 +482,9 @@
       '#' + OVERLAY_ID + ' .mkcf-text-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0 6px;font-size:12.5px;color:#3c5169}' +
       '#' + OVERLAY_ID + ' .mkcf-regen{border:1px dashed #c9a15a;background:#fffaf0;color:#8a6a2a;border-radius:9px;padding:6px 10px;cursor:pointer;font-family:inherit;font-weight:700;font-size:12px}' +
       '#' + OVERLAY_ID + ' #mkcfBody{direction:rtl;text-align:right;font-size:13.5px;min-height:220px}' +
+      '#' + OVERLAY_ID + ' .mkcf-hint{font-size:11px;font-weight:600;color:#6b7f96}' +
+      '#' + OVERLAY_ID + ' .mkcf-hint.ok{color:#1f6b45}' +
+      '#' + OVERLAY_ID + ' .mkcf-hint.bad{color:#a03a3a}' +
       '#' + OVERLAY_ID + ' .mkcf-note{padding:8px 18px 12px;font-size:11.5px;color:#6b7f96}' +
       '#' + OVERLAY_ID + ' .mkcf-foot{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px 16px;border-top:1px solid #e2e8f0;background:#fbfcfe;flex-wrap:wrap}' +
       '#' + OVERLAY_ID + ' .mkcf-foot button{border-radius:10px;padding:10px 16px;font-family:inherit;font-weight:800;cursor:pointer;border:1px solid transparent}' +
@@ -491,6 +514,25 @@
     return kind === 're' ? reAnnounceLines(c, f) : taharriLines(c, f);
   }
 
+  function refreshDateHints() {
+    var root = document.getElementById(OVERLAY_ID);
+    if (!root) return;
+    root.querySelectorAll('[data-mkcf-hint]').forEach(function (hint) {
+      var key = hint.getAttribute('data-mkcf-hint');
+      var inp = root.querySelector('[data-mkf="' + key + '"]');
+      var raw = inp ? str(inp.value) : '';
+      if (!raw) { hint.textContent = 'غير مسجل — سيُطبع كأقواس منقّطة'; hint.className = 'mkcf-hint'; return; }
+      var iso = toISO(raw);
+      if (!iso) {
+        hint.textContent = '⚠ الصيغة غير مفهومة: اكتب يوم/شهر/سنة مثل 14/12/2026';
+        hint.className = 'mkcf-hint bad';
+        return;
+      }
+      hint.textContent = 'يُطبع: ' + (weekdayAr(iso) ? weekdayAr(iso) + ' ' : '') + dmy(iso);
+      hint.className = 'mkcf-hint ok';
+    });
+  }
+
   function refreshBody(force) {
     var box = document.getElementById('mkcfBody');
     if (!box) return;
@@ -501,6 +543,7 @@
     state.roles = gen.map(function (x) { return x.r; });
     box.value = gen.map(function (x) { return x.s; }).join('\n');
     state.dirty = false;
+    refreshDateHints();
   }
 
   function bodyLines() {
@@ -560,7 +603,7 @@
 
     overlay.addEventListener('input', function (e) {
       var f = e.target.closest('[data-mkf]');
-      if (f) { collect(); refreshBody(false); return; }
+      if (f) { collect(); refreshDateHints(); refreshBody(false); return; }
       if (e.target.id === 'mkcfBody') { state.dirty = true; }
     });
     overlay.addEventListener('click', function (e) {
@@ -680,6 +723,8 @@
     numberOnly: numberOnly,
     yearFrom: yearFrom,
     weekdayAr: weekdayAr,
+    toISO: toISO,
+    datePhrase: datePhrase,
     dmy: dmy,
     reAnnounceLines: function (c, overrides) {
       var f = baseFields('re', c);
