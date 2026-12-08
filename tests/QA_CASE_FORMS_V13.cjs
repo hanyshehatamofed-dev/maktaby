@@ -113,6 +113,26 @@ check('re-announce emphasis follows the session decision', () =>
   API.hasReAnnounceDecision({ ...civilCase, history: [], result: 'تأجيل للإطلاع وتقديم مستندات', adjournment: 'للإطلاع' }) === false &&
   API.hasReAnnounceDecision({ ...civilCase, history: [], result: '', adjournment: '', notes: 'قررت المحكمة إعادة الاعلان' }) === true);
 
+check('dates are read day-first (dd/mm/yyyy) and printed the same way', () =>
+  API.toISO('14/12/2026') === '2026-12-14' &&
+  API.toISO('7/6/2026') === '2026-06-07' &&
+  API.toISO('2026-12-14') === '2026-12-14' &&
+  API.toISO('31/02/2026') === '' &&
+  API.datePhrase('14/12/2026') === 'الاثنين الموافق 14/12/2026' &&
+  API.datePhrase('2026-12-14') === 'الاثنين الموافق 14/12/2026');
+
+const typedLines = API.reAnnounceLines(civilCase, { prevDate: '30/11/2026', newDate: '14/12/2026' }).map(x => x.s).join('\n');
+check('typed dd/mm/yyyy dates print as dd/mm/yyyy, never swapped', () =>
+  typedLines.includes('30/11/2026') && typedLines.includes('14/12/2026') &&
+  !typedLines.includes('11/30/2026') && !typedLines.includes('12/14/2026'));
+
+check('taharri keeps court, prosecution and police station separate', () => {
+  const t = API.taharriLines(familyCase, { prosecution: 'المطرية', station: 'التجمع الأول' }).map(x => x.s).join('\n');
+  return t.includes('نيابة المطرية لشئون الأسرة') &&
+    t.includes('مأمور قسم التجمع الأول') &&
+    t.includes('بناءً على تصريح المحكمة فى 2885 لسنة 2026 أسرة المطرية');
+});
+
 const reLines = API.reAnnounceLines(civilCase).map(x => x.s);
 const reText = reLines.join('\n');
 check('re-announce carries plaintiff and both opponents', () => reText.includes('رضا فريد بسالى جرجس') && reText.includes('عزة فريد بسالى جرجس') && reText.includes('ناهد فريد بسالى جرجس'));
