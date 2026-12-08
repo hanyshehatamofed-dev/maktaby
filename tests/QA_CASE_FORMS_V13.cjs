@@ -108,6 +108,11 @@ check('family detection by case type', () => API.isFamilyCase(familyCase) === tr
 check('family detection by court name', () => API.isFamilyCase({ caseType: 'مدني', court: 'محكمة شئون الأسرة بالمنصورة' }) === true);
 check('civil and criminal cases are not family', () => API.isFamilyCase(civilCase) === false && API.isFamilyCase({ caseType: 'جنح', court: 'جنح مدينة نصر' }) === false);
 
+check('re-announce emphasis follows the session decision', () =>
+  API.hasReAnnounceDecision(civilCase) === true &&
+  API.hasReAnnounceDecision({ ...civilCase, history: [], result: 'تأجيل للإطلاع وتقديم مستندات', adjournment: 'للإطلاع' }) === false &&
+  API.hasReAnnounceDecision({ ...civilCase, history: [], result: '', adjournment: '', notes: 'قررت المحكمة إعادة الاعلان' }) === true);
+
 const reLines = API.reAnnounceLines(civilCase).map(x => x.s);
 const reText = reLines.join('\n');
 check('re-announce carries plaintiff and both opponents', () => reText.includes('رضا فريد بسالى جرجس') && reText.includes('عزة فريد بسالى جرجس') && reText.includes('ناهد فريد بسالى جرجس'));
