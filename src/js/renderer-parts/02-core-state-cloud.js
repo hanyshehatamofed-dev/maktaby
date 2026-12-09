@@ -68,7 +68,7 @@ function setCloudStatus(t){let el=document.getElementById('cloudStatus');if(el)e
    Polling used to download the whole office state on every cycle. These helpers
    read only revision tokens and row counts, and remember them after every
    accepted load/save, so a poll costs a few KB instead of the full state. */
-let __mkSyncMarkers=null,__mkMarkerSkips=0;
+let __mkSyncMarkers=null,__mkMarkerSkips=0,__mkFirstProbeSkipped=false;
 const __mkMarkerSignature=(m)=>m?[m.office||'',m.employee||'',m.financial||'',m.expenses??'',m.documents??'',m.approvals??''].join('|'):null;
 function __mkRememberMarkers(m){if(m)__mkSyncMarkers=m;}
 function __mkTouchMarkers(partial){if(!__mkSyncMarkers||!partial)return;for(const k in partial){const v=partial[k];if(v!==undefined&&v!==null)__mkSyncMarkers[k]=v;}}
@@ -95,11 +95,13 @@ async function mkFetchSyncMarkers(){
 }
 async function mkStateIsStale(){
  // First probe of a session has no baseline to compare against, so its only possible
- // outcome is "adopt these values and report fresh". The first full load records that
- // baseline itself when it finishes, and it is already on its way at this point, so the
- // probe is a pure round trip on the critical path of the first open (~0.35 s measured).
- // Skip it unless the first load failed, in which case fall back to the old behavior.
- if(!__mkSyncMarkers&&!window.__mkBootLoadFailed)return false;
+ // outcome is "adopt these values and report fresh". The full load that is already on
+ // its way records that baseline itself when it finishes, and this probe fires right
+ // beside it: it opens six requests at once, saturating the browser's per-host
+ // connections, and the load's own reads queue behind it (~0.35 s measured on the first
+ // open). Skip it once per page life. If no baseline has appeared by the next probe the
+ // old behavior resumes, so a failed first load still recovers as before.
+ if(!__mkSyncMarkers&&!__mkFirstProbeSkipped){__mkFirstProbeSkipped=true;return false;}
  const fresh=await mkFetchSyncMarkers();
  if(!fresh)return true;
  if(!__mkSyncMarkers){__mkRememberMarkers(fresh);return false;}
@@ -496,8 +498,8 @@ loadCloudState=async function(){
  __mkShowBootLoading();
  const task=Promise.resolve().then(()=>__maktabyLoadCloudStateOriginal());
  __maktabyCloudRefreshInFlight=task;
- try{const r=await task;window.__mkStateLoaded=true;window.__mkBootLoadFailed=false;__mkHideBootLoading();return r;}
- catch(e){window.__mkBootLoadFailed=true;__mkBootLoadingFailed();throw e;}
+ try{const r=await task;window.__mkStateLoaded=true;__mkHideBootLoading();return r;}
+ catch(e){__mkBootLoadingFailed();throw e;}
  finally{if(__maktabyCloudRefreshInFlight===task)__maktabyCloudRefreshInFlight=null;}
 };
 
