@@ -1076,19 +1076,25 @@
  const KEYS=['caseArchive','taskArchive','announcementArchive','clientArchive','poaArchive'];
  async function dualWrite(){
   try{
+   if(window.__mkArchiveRowDenied)return;
    if(typeof sb==='undefined'||typeof canManageOffice!=='function'||!canManageOffice())return;
    if(typeof db==='undefined'||!db)return;
    const data={};KEYS.forEach(k=>{data[k]=Array.isArray(db[k])?db[k]:[]});
    const now=new Date().toISOString();
    const r=await sb.from('office_shared_state').upsert({id:'archive',data,updated_at:now},{onConflict:'id'});
-   if(r&&r.error){window.__mkArchiveRowError=String(r.error.message||r.error);window.__mkArchiveRowOk=false;return}
+   if(r&&r.error){const m=String(r.error.message||r.error);window.__mkArchiveRowError=m;window.__mkArchiveRowOk=false;
+    if(/row-level security|permission denied|JWT|403|401/i.test(m))window.__mkArchiveRowDenied=1;return}
    window.__mkArchiveRowError='';window.__mkArchiveRowOk=true;
   }catch(e){window.__mkArchiveRowError=(e&&e.message)||String(e);window.__mkArchiveRowOk=false}
  }
  try{
   const oc=window.callAtomicStateSave;
   if(typeof oc==='function'&&!oc.__mkDual){
-   const w=async function(){const r=await oc.apply(this,arguments);try{if(arguments[0]&&arguments[0].shared)dualWrite()}catch(e){}return r};
+   const w=async function(){const r=await oc.apply(this,arguments);try{
+    // Skip the archive copy when the save wrote nothing (a no-change delta returns an empty result)
+    // and when the archive row was already refused by the database this session.
+    const wrote=!!(r&&typeof r==='object'&&('office_shared_state_updated_at' in r||'employee_shared_state_updated_at' in r));
+    if(arguments[0]&&arguments[0].shared&&wrote)setTimeout(()=>{try{dualWrite()}catch(e){}},1500)}catch(e){}return r};
    w.__mkDual=1;window.callAtomicStateSave=w;
   }
  }catch(e){}
