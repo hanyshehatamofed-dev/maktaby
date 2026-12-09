@@ -95,10 +95,11 @@ async function mkFetchSyncMarkers(){
 }
 async function mkStateIsStale(){
  // First probe of a session has no baseline to compare against, so its only possible
- // outcome is "adopt these values and report fresh". Skip the round trip when the full
- // state has already loaded in this session; the next probe (15 s later) adopts the
- // baseline as usual, so nothing is lost but the first ~0.35 s of the first open.
- if(!__mkSyncMarkers&&window.__mkStateLoaded)return false;
+ // outcome is "adopt these values and report fresh". The first full load records that
+ // baseline itself when it finishes, and it is already on its way at this point, so the
+ // probe is a pure round trip on the critical path of the first open (~0.35 s measured).
+ // Skip it unless the first load failed, in which case fall back to the old behavior.
+ if(!__mkSyncMarkers&&!window.__mkBootLoadFailed)return false;
  const fresh=await mkFetchSyncMarkers();
  if(!fresh)return true;
  if(!__mkSyncMarkers){__mkRememberMarkers(fresh);return false;}
@@ -495,8 +496,8 @@ loadCloudState=async function(){
  __mkShowBootLoading();
  const task=Promise.resolve().then(()=>__maktabyLoadCloudStateOriginal());
  __maktabyCloudRefreshInFlight=task;
- try{const r=await task;window.__mkStateLoaded=true;__mkHideBootLoading();return r;}
- catch(e){__mkBootLoadingFailed();throw e;}
+ try{const r=await task;window.__mkStateLoaded=true;window.__mkBootLoadFailed=false;__mkHideBootLoading();return r;}
+ catch(e){window.__mkBootLoadFailed=true;__mkBootLoadingFailed();throw e;}
  finally{if(__maktabyCloudRefreshInFlight===task)__maktabyCloudRefreshInFlight=null;}
 };
 
