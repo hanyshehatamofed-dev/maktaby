@@ -2549,8 +2549,8 @@
   // admin-only overview page. Legal calculator stays on its own for staff, who have no reports page.
   const canEnum=()=>{try{return typeof canViewEnumerations==='function'&&canViewEnumerations()}catch(e){return false}};
   const HUBS=[
-    {id:'clientsHub',label:'العملاء',show:()=>true,
-     tabs:()=>{const t=[['clients','العملاء']];if(canManage()){t.push(['crm','العملاء المحتملون']);t.push(['crmBoard','لوحة المراحل']);}return t;}},
+    {id:'clientsHub',label:'العملاء والتوكيلات',show:()=>true,
+     tabs:()=>{const t=[['clients','العملاء'],['poa','التوكيلات']];if(canManage()){t.push(['crm','العملاء المحتملون']);t.push(['crmBoard','لوحة المراحل']);}return t;}},
     {id:'annHub',label:'المهام والإعلانات',show:()=>true,
      tabs:()=>{const t=[['tasks','المهام الإدارية'],['announcements','الإعلانات']];if(canEnum())t.push(['enumerations','أرقام الحصر']);return t;}},
     {id:'teamHub',label:'الفريق',show:()=>true,

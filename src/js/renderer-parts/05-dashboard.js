@@ -365,7 +365,7 @@ document.addEventListener('click',function(e){
       const actions=canManageOffice()?`<button class="btn light" onclick="editClient(${index})">تعديل</button> <button class="btn danger" onclick="archiveClientV87(${index})">نقل للأرشيف</button>`:'—';
       return `<tr><td><button class="btn light" onclick="openClientProfileByIndexV54(${index})">${esc(c.name)}</button>${numbersLine?`<div class="muted" style="font-size:12px;margin-top:3px">توكيل: ${esc(numbersLine)}</div>`:''}</td><td>${esc(c.phone||'—')}</td><td>${clientPoas.length}</td><td>${esc(linkedNumbers||c.powerOfAttorneyNo||'—')}</td><td>${esc(c.subject||'—')}</td><td>${caseCount}</td><td><button class="btn goldbtn" onclick="openClientProfileByIndexV54(${index})">الملف الموحد</button></td><td>${actions}</td></tr>`;
     });
-    $('#app').innerHTML=`<div class="pagehead"><div><h1>ملفات الموكلين الموحدة</h1><div class="sub">كل موكل في ملف رئيسي واحد. الحذف ينقل الملف إلى الأرشيف ولا يمسح القضايا أو التوكيلات المرتبطة.</div></div><div class="actions">${canManageOffice()?'<button class="btn light" onclick="page=\'archive\';render()">أرشيف المحذوفات</button><button class="btn goldbtn" onclick="openForm(\'client\')">+ إضافة موكل</button>':''}</div></div>${mkTabsBarV90()}<div class="toolbar"><input class="search" type="search" placeholder="بحث بالاسم أو الهاتف أو رقم التوكيل أو مسلسل التوكيل..." value="${esc(window.clientSearchV54||'')}" oninput="window.clientSearchV54=this.value;scheduleSearchRender()"><span class="badge">${rows.length} ملف</span></div>${table(['اسم الموكل','الهاتف','التوكيلات المرتبطة','أرقام التوكيلات','موضوع الموكل','عدد القضايا','فتح الملف','الإجراءات'],htmlRows)}`;
+    $('#app').innerHTML=`<div class="pagehead"><div><h1>ملفات الموكلين الموحدة</h1><div class="sub">كل موكل في ملف رئيسي واحد. الحذف ينقل الملف إلى الأرشيف ولا يمسح القضايا أو التوكيلات المرتبطة.</div></div><div class="actions">${canManageOffice()?'<button class="btn light" onclick="page=\'archive\';render()">أرشيف المحذوفات</button><button class="btn goldbtn" onclick="openForm(\'client\')">+ إضافة موكل</button>':''}</div></div><div class="toolbar"><input class="search" type="search" placeholder="بحث بالاسم أو الهاتف أو رقم التوكيل أو مسلسل التوكيل..." value="${esc(window.clientSearchV54||'')}" oninput="window.clientSearchV54=this.value;scheduleSearchRender()"><span class="badge">${rows.length} ملف</span></div>${table(['اسم الموكل','الهاتف','التوكيلات المرتبطة','أرقام التوكيلات','موضوع الموكل','عدد القضايا','فتح الملف','الإجراءات'],htmlRows)}`;
     setV54Page('ملفات الموكلين','clients');
   };
 
@@ -395,7 +395,6 @@ document.addEventListener('click',function(e){
     priorRender();
     if(page!=='poa')return;
     const tabsHost=$('#app');
-    if(tabsHost&&!tabsHost.querySelector('#mkClientsPoaTabsV90')){const d=document.createElement('div');d.innerHTML=mkTabsBarV90();const bar=d.firstElementChild;if(bar)tabsHost.insertBefore(bar,tabsHost.firstChild);}
     const tableEl=$('#app table');if(!tableEl)return;
     const head=tableEl.querySelector('thead tr');if(head&&!head.querySelector('[data-v73="client"]')){const th=document.createElement('th');th.dataset.v73='client';th.textContent='ملف الموكل';head.appendChild(th);}
     const q=norm(window.poaSearch||'');
