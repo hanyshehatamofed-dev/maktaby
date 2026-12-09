@@ -94,6 +94,11 @@ async function mkFetchSyncMarkers(){
  }catch(_){return null;}
 }
 async function mkStateIsStale(){
+ // First probe of a session has no baseline to compare against, so its only possible
+ // outcome is "adopt these values and report fresh". Skip the round trip when the full
+ // state has already loaded in this session; the next probe (15 s later) adopts the
+ // baseline as usual, so nothing is lost but the first ~0.35 s of the first open.
+ if(!__mkSyncMarkers&&window.__mkStateLoaded)return false;
  const fresh=await mkFetchSyncMarkers();
  if(!fresh)return true;
  if(!__mkSyncMarkers){__mkRememberMarkers(fresh);return false;}
