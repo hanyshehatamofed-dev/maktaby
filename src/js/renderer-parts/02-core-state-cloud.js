@@ -363,17 +363,11 @@ async function loadCloudState(){
  const editingIsActive=()=>modalIsOpen()||sessionEditorIsActive()||!!window.__maktabySessionWriteInProgress;
  if(editingIsActive()){window.__maktabyCloudRefreshPending=true;return;}
  const stateTable=currentUser.role==='employee'?'employee_shared_state':'office_shared_state';
- const {data:shared,error}=await sb.from(stateTable).select('data,updated_at').eq('id','main').maybeSingle();
- if(error)throw error;
- const loadedSharedVersion=shared?.updated_at??null;
- const loadedOfficeSharedVersion=stateTable==='office_shared_state'?loadedSharedVersion:cloudStateVersions.office_shared_state;
- const loadedEmployeeSharedVersion=stateTable==='employee_shared_state'?loadedSharedVersion:cloudStateVersions.employee_shared_state;
+ const stateRequest=sb.from(stateTable).select('data,updated_at').eq('id','main').maybeSingle();
+ // Speed fix (V16.1): fire the state read together with every independent resource read
+ // instead of waiting for the state row first. The state row is the slowest call (~600-800ms),
+ // so the old order added a whole extra round-trip to every refresh.
  let financial=null, expenses=[], walletTransactions=[], clientDocuments=[], employees=null, approvalRequests=null, initializeCloudState=false;
- if(!shared){
-   if(canManageOffice()){
-     initializeCloudState=!modalIsOpen()&&confirm('لا توجد بيانات سابقة على السحابة. هل تريد رفع بيانات نسخة V3 الموجودة على هذا الجهاز لأول مرة؟');
-   }else{throw new Error('لم يرفع المدير بيانات المكتب بعد.');}
- }
  // Fetch independent cloud resources concurrently. The old sequence waited for
  // each Supabase round-trip before starting the next one, making every refresh
  // feel like a chain of loading pauses. No writes or merge rules are changed.
@@ -399,7 +393,18 @@ async function loadCloudState(){
      requests.push(sb.from('office_financial_state').select('data,updated_at').eq('id','main').maybeSingle());
    }
  }
- const results=await Promise.all(requests);
+ const stateResultAndResults=await Promise.all([stateRequest,Promise.all(requests)]);
+ const stateResult=stateResultAndResults[0], results=stateResultAndResults[1];
+ if(stateResult.error)throw stateResult.error;
+ const shared=stateResult.data;
+ const loadedSharedVersion=shared?.updated_at??null;
+ const loadedOfficeSharedVersion=stateTable==='office_shared_state'?loadedSharedVersion:cloudStateVersions.office_shared_state;
+ const loadedEmployeeSharedVersion=stateTable==='employee_shared_state'?loadedSharedVersion:cloudStateVersions.employee_shared_state;
+ if(!shared){
+   if(canManageOffice()){
+     initializeCloudState=!modalIsOpen()&&confirm('لا توجد بيانات سابقة على السحابة. هل تريد رفع بيانات نسخة V3 الموجودة على هذا الجهاز لأول مرة؟');
+   }else{throw new Error('لم يرفع المدير بيانات المكتب بعد.');}
+ }
  const labels=['expenses','wallet transactions','client documents','profiles','approval requests','employee state version','financial state'];
  results.forEach((r,i)=>{if(r.error)throw new Error('تعذر تحميل '+(labels[i]||'بيانات السحابة')+': '+r.error.message);});
  expenses=results[indexes.expenses].data||[];
