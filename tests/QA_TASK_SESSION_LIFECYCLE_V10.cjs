@@ -9,7 +9,7 @@ const checks=[];const check=(name,fn)=>{try{if(!fn())throw new Error('assertion 
 check('product version remains 10.13.0',()=>html.includes('content="10.13.0"')&&src.includes("window.MAKTABY_PRO_VERSION='10.13.0'"));
 check('new build id and cache revision are wired',()=>sw.includes('__MAKTABY_BUILD_ID__')&&sw.includes('__MAKTABY_PRECACHE__')&&html.includes('type="module"'));
 check('task archive lifecycle is isolated and loaded before renderer',()=>fs.existsSync(path.join(root,'src/js/maktaby-task-archive.js'))&&html.indexOf("loadScript('js/maktaby-task-archive.js')")<html.indexOf("loadScript('js/renderer.js')"));
-check('shared state includes task archive and achievements',()=>/function sharedPayload\(\)\{return \{[\s\S]*?taskArchive:db\.taskArchive\|\|\[\],[\s\S]*?achievements:db\.achievements\|\|\[\]/.test(src));
+check('shared state includes task archive and achievements',()=>/function sharedPayload\(\)\{return (?:__mkLoadedOnly\()?\{[\s\S]*?taskArchive:db\.taskArchive\|\|\[\],[\s\S]*?achievements:db\.achievements\|\|\[\]/.test(src));
 check('cloud loader restores task archive and achievements',()=>src.includes("db.taskArchive=Array.isArray(d.taskArchive)?d.taskArchive:(db.taskArchive||[])")&&src.includes("db.achievements=Array.isArray(d.achievements)?d.achievements:(db.achievements||[])")&&!src.includes('db.achievements=d.achievements||db.achievements||[]'));
 check('completed status aliases are normalized',()=>src.includes('function taskStatusIsCompletedV10(status)')&&src.includes("task.status='تم التنفيذ'"));
 check('manager edit and create paths route completion through archive helper',()=>src.includes('archiveCompletedTaskV109(updatedTask,taskIndex')&&src.includes('archiveCompletedTaskV109(obj,db.tasks.length-1'));

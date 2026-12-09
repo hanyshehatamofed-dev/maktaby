@@ -109,8 +109,23 @@ let __mkFinancialFingerprint=null;
 function __mkFinancialSnapshot(){try{return JSON.stringify(__mkFinancialKeys.map(k=>db[k]||null));}catch(_){return null;}}
 function __mkRememberFinancialFingerprint(){__mkFinancialFingerprint=__mkFinancialSnapshot();}
 function __mkFinancialIsDirty(){const now=__mkFinancialSnapshot();return !__mkFinancialFingerprint||now!==__mkFinancialFingerprint;}
-function sharedPayload(){return {clients:db.clients||[],cases:db.cases||[],announcements:db.announcements||[],tasks:db.tasks||[],taskArchive:db.taskArchive||[],achievements:db.achievements||[],announcementArchive:db.announcementArchive||[],caseArchive:db.caseArchive||[],clientArchive:db.clientArchive||[],poaArchive:db.poaArchive||[],enumerations:db.enumerations||[],meta:db.meta||{},powerOfAttorneys:db.powerOfAttorneys||[],appealRules:db.appealRules||[],appealCalculations:db.appealCalculations||[],legalHolidays:db.legalHolidays||[]};}
-function employeePayload(){return {clients:(db.clients||[]).map(c=>({name:c.name,phone:c.phone||'',phone2:c.phone2||'',powerOfAttorneyNo:c.powerOfAttorneyNo||'',subject:c.subject||'',fees:'',notes:c.notes||''})),cases:(db.cases||[]).filter(c=>!c.archived).map(c=>({...c,caseId:c.caseId||c.id,result:c.result||c.decision||'',history:Array.isArray(c.history)?c.history:[]})),announcements:(db.announcements||[]).filter(a=>!a.archived).map(a=>({client:a.client,number:a.number,court:a.court,bailiff:a.bailiff,deliveryDate:a.deliveryDate,receivedDate:'',status:a.status||'قيد الإعلان',kind:a.kind,session:a.session})),tasks:db.tasks||[],taskArchive:db.taskArchive||[],achievements:db.achievements||[],enumerations:db.enumerations||[],meta:db.meta||{},powerOfAttorneys:db.powerOfAttorneys||[],appealRules:db.appealRules||[],appealCalculations:db.appealCalculations||[],legalHolidays:db.legalHolidays||[]};}
+// V18 save guards: a section that was never loaded from the server must never be
+// written back. A delta save can safely omit it; sending [] through the full save
+// would wipe the server copy.
+function __mkIsSectionLoaded(k){const u=db&&db.__unloadedSections;if(!Array.isArray(u))return true;return u.indexOf(k)<0;}
+function __mkLoadedOnly(payload){const out={};for(const k in payload){if(__mkIsSectionLoaded(k))out[k]=payload[k];}return out;}
+function __mkExcludedSections(payload,snapshot){if(!snapshot)return [];return Object.keys(snapshot).filter(k=>payload[k]===undefined&&snapshot[k]!==undefined&&snapshot[k]!=='[]'&&snapshot[k]!=='{}');}
+function __mkHasUnloadedSections(){const u=db&&db.__unloadedSections;return Array.isArray(u)&&u.length>0;}
+// Preview guard: branch previews share the production database, so a preview must never write.
+// Only the production host may save; every *.pages.dev branch host is read-only.
+function __mkIsPreviewHost(){try{const h=String(location.hostname||'').toLowerCase();if(!h)return false;if(h==='maktaby.pages.dev')return false;return /\.pages\.dev$/.test(h);}catch(_){return false;}}
+function __mkPreviewBlockedNotice(){try{let el=document.getElementById('__mkPreviewBanner');if(!el){el=document.createElement('div');el.id='__mkPreviewBanner';el.dir='rtl';el.style.cssText='position:fixed;bottom:0;left:0;right:0;z-index:100000;background:#7a1f1f;color:#fff;padding:6px 12px;font-size:12.5px;line-height:1.5;font-weight:600;text-align:center;font-family:inherit;pointer-events:none';document.body.appendChild(el);}el.textContent='نسخة معاينة: الحفظ متوقف لحماية بيانات المكتب. البيانات هنا للفرجة والقياس بس — استخدم نسخة الإنتاج للحفظ.';clearTimeout(window.__mkPreviewBannerT);window.__mkPreviewBannerT=setTimeout(function(){try{el.remove();}catch(_){}} ,7000);}catch(_){}}
+function __mkShowBootLoading(){try{if(window.__mkStateLoaded)return;if(document.getElementById('__mkBootOverlay'))return;const o=document.createElement('div');o.id='__mkBootOverlay';o.dir='rtl';o.style.cssText='position:fixed;inset:0;z-index:99999;background:#f2f5f9;display:flex;align-items:center;justify-content:center;font-family:inherit';o.innerHTML='<style>@keyframes __mkSpin{to{transform:rotate(360deg)}}</style><div style="background:#fff;border-radius:18px;padding:30px 34px;box-shadow:0 12px 34px rgba(15,32,60,.14);text-align:center;max-width:440px"><div style="width:46px;height:46px;margin:0 auto 16px;border:4px solid #e6eaf1;border-top-color:#c9a227;border-radius:50%;animation:__mkSpin 1s linear infinite"></div><div style="font-size:19px;font-weight:800;color:#12243d">جارٍ تحميل بيانات المكتب...</div><div id="__mkBootHint" style="font-size:13px;color:#5b6b82;margin-top:10px">لحظات ويظهر كل حاجة.</div><button id="__mkBootRetry" style="display:none;margin-top:16px;padding:11px 22px;border:0;border-radius:10px;background:#c9a227;color:#fff;font-weight:800;cursor:pointer;font-family:inherit">إعادة المحاولة</button></div>';document.body.appendChild(o);window.__mkBootTimer=setTimeout(function(){try{const h=document.getElementById('__mkBootHint');const b=document.getElementById('__mkBootRetry');if(h)h.textContent='التحميل بياخد وقت أطول من المعتاد. اتأكد من الاتصال وجرب تاني.';if(b){b.style.display='inline-block';b.onclick=function(){location.reload();};}}catch(_){}} ,20000);}catch(_){}}
+function __mkHideBootLoading(){try{clearTimeout(window.__mkBootTimer);const o=document.getElementById('__mkBootOverlay');if(o)o.remove();}catch(_){}}
+function __mkBootLoadingFailed(){try{clearTimeout(window.__mkBootTimer);const o=document.getElementById('__mkBootOverlay');if(!o)return;const h=document.getElementById('__mkBootHint');const b=document.getElementById('__mkBootRetry');if(h)h.textContent='تعذر تحميل بيانات المكتب. اتأكد من الاتصال وجرب تاني.';if(b){b.style.display='inline-block';b.onclick=function(){location.reload();};}}catch(_){}}
+function __mkReloadNeededError(){return new Error('RELOAD_NEEDED: بعض الأقسام لسه ما اتحمّلتش على الجهاز. أعد تحميل البيانات قبل الحفظ عشان ما نمسحش حاجة.');}
+function sharedPayload(){return __mkLoadedOnly({clients:db.clients||[],cases:db.cases||[],announcements:db.announcements||[],tasks:db.tasks||[],taskArchive:db.taskArchive||[],achievements:db.achievements||[],announcementArchive:db.announcementArchive||[],caseArchive:db.caseArchive||[],clientArchive:db.clientArchive||[],poaArchive:db.poaArchive||[],enumerations:db.enumerations||[],meta:db.meta||{},powerOfAttorneys:db.powerOfAttorneys||[],appealRules:db.appealRules||[],appealCalculations:db.appealCalculations||[],legalHolidays:db.legalHolidays||[]});}
+function employeePayload(){return __mkLoadedOnly({clients:(db.clients||[]).map(c=>({name:c.name,phone:c.phone||'',phone2:c.phone2||'',powerOfAttorneyNo:c.powerOfAttorneyNo||'',subject:c.subject||'',fees:'',notes:c.notes||''})),cases:(db.cases||[]).filter(c=>!c.archived).map(c=>({...c,caseId:c.caseId||c.id,result:c.result||c.decision||'',history:Array.isArray(c.history)?c.history:[]})),announcements:(db.announcements||[]).filter(a=>!a.archived).map(a=>({client:a.client,number:a.number,court:a.court,bailiff:a.bailiff,deliveryDate:a.deliveryDate,receivedDate:'',status:a.status||'قيد الإعلان',kind:a.kind,session:a.session})),tasks:db.tasks||[],taskArchive:db.taskArchive||[],achievements:db.achievements||[],enumerations:db.enumerations||[],meta:db.meta||{},powerOfAttorneys:db.powerOfAttorneys||[],appealRules:db.appealRules||[],appealCalculations:db.appealCalculations||[],legalHolidays:db.legalHolidays||[]});}
 // V9.5.0: Preserve financial rows and honor local updates/tombstones across cloud merges.
 function financialRowFingerprint(row){
  if(row&&row.id!==undefined&&row.id!==null&&String(row.id)!=='')return 'id:'+String(row.id);
@@ -189,7 +204,7 @@ function __mkTrimState(v){
 function __mkPayloadStamp(o){const t=JSON.stringify(o);let h=0;for(let i=0;i<t.length;i+=97){h=(h*31+t.charCodeAt(i))|0;}return t.length+':'+h;}
 let __mkLastEmployeeStamp=null;
 let __mkServerSnapshot=null;
-function __mkSnapshotOf(p){const o={};for(const k in p){if(p[k]===undefined||p[k]===null)continue;o[k]=JSON.stringify(p[k]);}return o;}
+function __mkSnapshotOf(p){const o={};for(const k in p){if(p[k]===undefined||p[k]===null)continue;o[k]=JSON.stringify(__mkTrimState(p[k]));}return o;}
 function __mkRememberServerState(sec,sharedVal,employeeVal){
  __mkServerSnapshot=__mkServerSnapshot||{};
  if(sharedVal!==undefined){__mkServerSnapshot.shared=__mkServerSnapshot.shared||{};__mkServerSnapshot.shared[sec]=JSON.stringify(sharedVal);}
@@ -218,10 +233,14 @@ async function __mkSaveDelta(shared,employee){
 }
 async function callAtomicStateSave({shared=null,employee=null,financial=null}={}){
  if(financial!==null&&!isAdmin())throw new Error('حفظ السجل المالي متاح للمدير فقط.');
+ if(__mkIsPreviewHost()){__mkPreviewBlockedNotice();throw new Error('PREVIEW_READONLY: انت على نسخة معاينة — الحفظ متوقف لحماية بيانات المكتب.');}
  if(financial===null&&shared!==null&&employee!==null){
-  try{const dv=await __mkSaveDelta(shared,employee);if(dv)return dv;}
+  try{const dv=await __mkSaveDelta(__mkLoadedOnly(shared),__mkLoadedOnly(employee));if(dv)return dv;}
   catch(e){const dm=String((e&&(e.message||e.details))||e||'');if(/MAKTABY_CONFLICT|40001|revision conflict/i.test(dm))throw stateConflictError();}
  }
+ const __mkExcludedShared=shared?__mkExcludedSections(shared,(__mkServerSnapshot||{}).shared):[];
+ const __mkExcludedEmployee=employee?__mkExcludedSections(employee,(__mkServerSnapshot||{}).employee):[];
+ if(__mkHasUnloadedSections()||__mkExcludedShared.length||__mkExcludedEmployee.length)throw __mkReloadNeededError();
  if(shared!==null)shared=__mkTrimState(shared);
  if(employee!==null){employee=__mkTrimState(employee);const st=__mkPayloadStamp(employee);if(st===__mkLastEmployeeStamp)employee=null;else __mkLastEmployeeStamp=st;}
  const result=await sb.rpc('maktaby_save_state_atomic',{
@@ -394,9 +413,10 @@ async function loadCloudState(){
  cloudStateVersions.office_shared_state=loadedOfficeSharedVersion;
  cloudStateVersions.employee_shared_state=canManageOffice()?loadedEmployeeVersion:loadedEmployeeSharedVersion;
  if(isAdmin())cloudStateVersions.office_financial_state=loadedFinancialVersion;
- if(initializeCloudState)await saveCloudState();
+ if(initializeCloudState&&!__mkIsPreviewHost())await saveCloudState();
  if(shared){
    const d=shared.data||{};
+   db.__unloadedSections=[];
    if((!Array.isArray(d.taskArchive)&&(db.taskArchive||[]).length)||(!Array.isArray(d.achievements)&&(db.achievements||[]).length))__maktabyTaskArchiveMigrationPending=true;
    db.clients=d.clients||[];db.clients.forEach(c=>{c.fees=c.fees||''});if(currentUser&&currentUser.role==='employee')db.clients.forEach(c=>{c.fees=''});
    db.cases=(d.cases||[]).map((c,i)=>({...c,caseId:c.caseId||c.id||('legacy-case-'+encodeURIComponent([c.client||'',c.number||'',c.court||'',c.date||''].join('|')).slice(0,140)),result:c.result||c.decision||'',history:Array.isArray(c.history)?c.history:[]}));db.announcements=d.announcements||[];db.tasks=Array.isArray(d.tasks)?d.tasks:[];db.tasks.forEach(ensureTaskIdentityV10);
@@ -446,9 +466,12 @@ let __maktabyCloudRefreshInFlight=null;
 const __maktabyLoadCloudStateOriginal=loadCloudState;
 loadCloudState=async function(){
  if(__maktabyCloudRefreshInFlight)return __maktabyCloudRefreshInFlight;
+ __mkShowBootLoading();
  const task=Promise.resolve().then(()=>__maktabyLoadCloudStateOriginal());
  __maktabyCloudRefreshInFlight=task;
- try{return await task;}finally{if(__maktabyCloudRefreshInFlight===task)__maktabyCloudRefreshInFlight=null;}
+ try{const r=await task;window.__mkStateLoaded=true;__mkHideBootLoading();return r;}
+ catch(e){__mkBootLoadingFailed();throw e;}
+ finally{if(__maktabyCloudRefreshInFlight===task)__maktabyCloudRefreshInFlight=null;}
 };
 
 async function refreshCloud(){try{await loadCloudState();}catch(e){console.error('refresh',e);}}

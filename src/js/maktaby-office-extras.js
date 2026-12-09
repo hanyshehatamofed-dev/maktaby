@@ -1734,6 +1734,11 @@
  function clear(){S.pending=false;S.msg='';S.conflict=false;S.at=0;window.__mkAllowReload=false;hide()}
  function mark(e){
   const msg=(e&&e.message)||String(e||'');
+  // Read-only previews refuse every write. A background/automatic save attempt must not
+  // raise the "your edit was not saved" bar when nothing was edited locally.
+  if(/PREVIEW_READONLY/.test(msg)){
+   try{if(typeof mkLastGoodSnapshot!=='undefined'&&mkLastGoodSnapshot===JSON.stringify(db)){console.warn('[preview] background save blocked, no local change');return;}}catch(_){}
+  }
   S.pending=true;S.msg=msg;S.conflict=/تعارض|MAKTABY_CONFLICT|40001/i.test(msg);S.at=Date.now();
   try{show()}catch(_){ }
  }
