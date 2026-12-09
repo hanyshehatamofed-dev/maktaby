@@ -231,7 +231,17 @@ async function __mkSaveDelta(shared,employee){
  window.__mkSelfSaveAt=Date.now();__mkTouchMarkers({office:cloudStateVersions.office_shared_state,employee:cloudStateVersions.employee_shared_state,financial:cloudStateVersions.office_financial_state});
  return v;
 }
-async function callAtomicStateSave({shared=null,employee=null,financial=null}={}){
+// Stability: one state write at a time. Two saves overlapping on the same rows race
+// each other (9 Dec: a 3.7 s full upload was still running when a delta save started).
+// Later callers now wait their turn instead of sending a stale revision.
+let __mkSaveQueueTail=Promise.resolve();
+function callAtomicStateSave(args){
+ const run=()=>__mkCallAtomicStateSaveNow(args||{});
+ const next=__mkSaveQueueTail.then(run,run);
+ __mkSaveQueueTail=next.then(()=>undefined,()=>undefined);
+ return next;
+}
+async function __mkCallAtomicStateSaveNow({shared=null,employee=null,financial=null}={}){
  if(financial!==null&&!isAdmin())throw new Error('حفظ السجل المالي متاح للمدير فقط.');
  if(__mkIsPreviewHost()){__mkPreviewBlockedNotice();throw new Error('PREVIEW_READONLY: انت على نسخة معاينة — الحفظ متوقف لحماية بيانات المكتب.');}
  if(financial===null&&shared!==null&&employee!==null){
@@ -446,10 +456,16 @@ async function loadCloudState(){
    db.employees=employees||[];db.approvalRequests=approvalRequests||[];
    knownPendingApprovalIds=new Set(db.approvalRequests.filter(x=>x.status==='pending').map(x=>x.id));
  }else{db.employees=db.employees||[];db.approvalRequests=[];}
+ // What the cloud holds right now, captured before this boot applies any local
+ // recovery change. Without this baseline the first save after opening has nothing to
+ // diff against and falls back to the full upload (~1.08 MB, ~3.7 s measured).
+ let __mkBootServerBaseline=null;
+ try{__mkBootServerBaseline={shared:__mkSnapshotOf(sharedPayload()),employee:__mkSnapshotOf(employeePayload())};}catch(_){__mkBootServerBaseline=null;}
  const overdueTasksChanged=syncOverdueSessionDecisionTasksV10();
  localStorage.setItem(STORAGE_KEY,JSON.stringify(db));
  mkMarkGoodSnapshot();
  if((overdueTasksChanged||__maktabyTaskArchiveMigrationPending)&&canManageOffice()){
+   if(__mkBootServerBaseline){__mkServerSnapshot=__mkBootServerBaseline;__mkBootServerBaseline=null;}
    try{await saveOperationalStateV10();__maktabyTaskArchiveMigrationPending=false;setCloudStatus(overdueTasksChanged?'تم إنشاء مهام الجلسات المنتهية ومزامنتها':'تمت مزامنة أرشيف المهام والإنجازات');}
    catch(syncErr){setCloudStatus('بيانات المهام محفوظة محليًا — المزامنة معلقة');console.warn('[MAKTABY overdue session tasks/archive migration]',syncErr);}
  }
