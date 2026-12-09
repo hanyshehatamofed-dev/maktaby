@@ -358,10 +358,14 @@ document.addEventListener('click',function(e){
 
     const htmlRows=rows.map(({client:c,index,poas:clientPoas,caseCount})=>{
       const linkedNumbers=clientPoas.slice(0,2).map(p=>p.poaNumber||('مسلسل '+p.serial)).join('، ');
+      // The POA number is what people actually ask for, so it shows under the
+      // client name in the list itself, without opening anything.
+      const allNumbers=clientPoas.map(p=>String(p.poaNumber||'').trim()||('مسلسل '+String(p.serial??''))).filter(Boolean);
+      const numbersLine=allNumbers.length?allNumbers.join(' • '):String(c.powerOfAttorneyNo||'').trim();
       const actions=canManageOffice()?`<button class="btn light" onclick="editClient(${index})">تعديل</button> <button class="btn danger" onclick="archiveClientV87(${index})">نقل للأرشيف</button>`:'—';
-      return `<tr><td><button class="btn light" onclick="openClientProfileByIndexV54(${index})">${esc(c.name)}</button></td><td>${esc(c.phone||'—')}</td><td>${clientPoas.length}</td><td>${esc(linkedNumbers||c.powerOfAttorneyNo||'—')}</td><td>${esc(c.subject||'—')}</td><td>${caseCount}</td><td><button class="btn goldbtn" onclick="openClientProfileByIndexV54(${index})">الملف الموحد</button></td><td>${actions}</td></tr>`;
+      return `<tr><td><button class="btn light" onclick="openClientProfileByIndexV54(${index})">${esc(c.name)}</button>${numbersLine?`<div class="muted" style="font-size:12px;margin-top:3px">توكيل: ${esc(numbersLine)}</div>`:''}</td><td>${esc(c.phone||'—')}</td><td>${clientPoas.length}</td><td>${esc(linkedNumbers||c.powerOfAttorneyNo||'—')}</td><td>${esc(c.subject||'—')}</td><td>${caseCount}</td><td><button class="btn goldbtn" onclick="openClientProfileByIndexV54(${index})">الملف الموحد</button></td><td>${actions}</td></tr>`;
     });
-    $('#app').innerHTML=`<div class="pagehead"><div><h1>ملفات الموكلين الموحدة</h1><div class="sub">كل موكل في ملف رئيسي واحد. الحذف ينقل الملف إلى الأرشيف ولا يمسح القضايا أو التوكيلات المرتبطة.</div></div><div class="actions">${canManageOffice()?'<button class="btn light" onclick="page=\'archive\';render()">أرشيف المحذوفات</button><button class="btn goldbtn" onclick="openForm(\'client\')">+ إضافة موكل</button>':''}</div></div><div class="toolbar"><input class="search" type="search" placeholder="بحث بالاسم أو الهاتف أو رقم التوكيل أو مسلسل التوكيل..." value="${esc(window.clientSearchV54||'')}" oninput="window.clientSearchV54=this.value;scheduleSearchRender()"><span class="badge">${rows.length} ملف</span></div>${table(['اسم الموكل','الهاتف','التوكيلات المرتبطة','أرقام التوكيلات','موضوع الموكل','عدد القضايا','فتح الملف','الإجراءات'],htmlRows)}`;
+    $('#app').innerHTML=`<div class="pagehead"><div><h1>ملفات الموكلين الموحدة</h1><div class="sub">كل موكل في ملف رئيسي واحد. الحذف ينقل الملف إلى الأرشيف ولا يمسح القضايا أو التوكيلات المرتبطة.</div></div><div class="actions">${canManageOffice()?'<button class="btn light" onclick="page=\'archive\';render()">أرشيف المحذوفات</button><button class="btn goldbtn" onclick="openForm(\'client\')">+ إضافة موكل</button>':''}</div></div>${mkTabsBarV90()}<div class="toolbar"><input class="search" type="search" placeholder="بحث بالاسم أو الهاتف أو رقم التوكيل أو مسلسل التوكيل..." value="${esc(window.clientSearchV54||'')}" oninput="window.clientSearchV54=this.value;scheduleSearchRender()"><span class="badge">${rows.length} ملف</span></div>${table(['اسم الموكل','الهاتف','التوكيلات المرتبطة','أرقام التوكيلات','موضوع الموكل','عدد القضايا','فتح الملف','الإجراءات'],htmlRows)}`;
     setV54Page('ملفات الموكلين','clients');
   };
 
@@ -372,18 +376,26 @@ document.addEventListener('click',function(e){
     const c=(db.clients||[]).find(x=>x.name===selectedClientNameV54);if(!c)return;
     const app=$('#app');if(!app||app.querySelector('#clientPoaPanelV73'))return;
     const ps=linkedPoas(c.clientId).slice().sort((a,b)=>(Number(a.serial)||0)-(Number(b.serial)||0));
-    const poaRows=ps.map(p=>{const i=db.powerOfAttorneys.indexOf(p);return `<tr><td>${esc(p.serial??'—')}</td><td>${esc(p.name||'—')}</td><td>${esc(p.poaNumber||'—')}</td><td>${esc(p.year||'—')}</td><td>${esc(p.office||'—')}</td><td>${(p.photos||[]).length}</td><td>${canManageOffice()?`<button class="btn light" onclick="unlinkPoaFromClientV73(${i})">إلغاء الربط</button>`:'—'}</td></tr>`;});
-    const unlinked=(db.powerOfAttorneys||[]).filter(p=>!p.clientId&&norm(p.name)===norm(c.name));
+    window.copyPoaNumberV90=function(txt){try{navigator.clipboard.writeText(txt).then(()=>alert('تم نسخ رقم التوكيل: '+txt),()=>prompt('انسخ رقم التوكيل:',txt));}catch(_){prompt('انسخ رقم التوكيل:',txt);}};
+    const poaRows=ps.map(p=>{const i=db.powerOfAttorneys.indexOf(p);return `<tr><td>${esc(p.serial??'—')}</td><td>${esc(p.name||'—')}</td><td><strong style="font-size:15px">${esc(p.poaNumber||'—')}</strong>${p.poaNumber?` <button class="btn light" onclick="copyPoaNumberV90(${JSON.stringify(String(p.poaNumber)).replace(/"/g,'&quot;')})">نسخ</button>`:''}</td><td>${esc(p.year||'—')}</td><td>${esc(p.office||'—')}</td><td>${(p.photos||[]).length}</td><td>${canManageOffice()?`<button class="btn light" onclick="unlinkPoaFromClientV73(${i})">إلغاء الربط</button>`:'—'}</td></tr>`;});
+    const unlinked=(db.powerOfAttorneys||[]).filter(p=>{const lc=clientById(p.clientId);return (!p.clientId||!lc)&&norm(p.name)===norm(c.name);});
     const panel=document.createElement('section');panel.id='clientPoaPanelV73';panel.className='panel';panel.style.marginBottom='16px';
-    panel.innerHTML=`<div class="pagehead"><div><h3>التوكيلات المرتبطة بالموكل</h3><div class="sub">التوكيلات المرتبطة بهذا الملف: ${ps.length}. كل سجل توكيل يظل مستقلًا حتى عند تكرار الرقم أو الاسم.</div></div><div class="actions">${canManageOffice()?`<button class="btn goldbtn" onclick="page='poa';render()">فتح سجل التوكيلات لربط سجل</button>`:''}</div></div>${unlinked.length?`<div class="notice">وجدنا ${unlinked.length} سجل توكيل غير مرتبط بنفس اسم الموكل. راجعها واربط الصحيح يدويًا من سجل التوكيلات؛ لم نربطها تلقائيًا.</div>`:''}${ps.length?table(['المسلسل','اسم صاحب التوكيل','رقم التوكيل','التاريخ / السنة','مكتب التوثيق','المرفقات','الإجراء'],poaRows):'<div class="empty">لا توجد توكيلات مرتبطة بهذا الموكل حتى الآن. يمكنك ربطها من سجل التوكيلات.</div>'}`;
+    const numsLine=ps.map(p=>String(p.poaNumber||'').trim()).filter(Boolean);
+    panel.innerHTML=`<div class="pagehead"><div><h3>التوكيلات المرتبطة بالموكل</h3><div class="sub">التوكيلات المرتبطة بهذا الملف: ${ps.length}. كل سجل توكيل يظل مستقلًا حتى عند تكرار الرقم أو الاسم.</div>${numsLine.length?`<div style="margin-top:8px"><b style="font-size:14px">رقم التوكيل:</b> <span style="font-size:30px;font-weight:800;letter-spacing:1px;line-height:1.1">${esc(numsLine.join(' / '))}</span> <button class="btn light" onclick="copyPoaNumberV90(${JSON.stringify(numsLine.join(' / ')).replace(/"/g,'&quot;')})">نسخ الرقم</button></div>`:''}</div><div class="actions">${canManageOffice()?`<button class="btn goldbtn" onclick="page='poa';render()">فتح سجل التوكيلات لربط سجل</button>`:''}</div></div>${unlinked.length?`<div class="notice">وجدنا ${unlinked.length} سجل توكيل غير مرتبط بنفس اسم الموكل. راجعها واربط الصحيح يدويًا من سجل التوكيلات؛ لم نربطها تلقائيًا.</div>`:''}${ps.length?table(['المسلسل','اسم صاحب التوكيل','رقم التوكيل','التاريخ / السنة','مكتب التوثيق','المرفقات','الإجراء'],poaRows):'<div class="empty">لا توجد توكيلات مرتبطة بهذا الموكل حتى الآن. يمكنك ربطها من سجل التوكيلات.</div>'}`;
     app.appendChild(panel);
   };
 
   // Enhance the existing POA register with current client link status and a safe manual link action.
   const priorRender=render;
+  // One screen, two tabs: the clients dossier and the POA register are the same
+  // subject from two angles, so both pages now carry the same tab bar.
+  const mkTabsBarV90=()=>{const nc=(db.clients||[]).length,np=(db.powerOfAttorneys||[]).length;
+    return `<div id="mkClientsPoaTabsV90" class="toolbar" style="gap:8px;margin-bottom:12px;align-items:center"><button type="button" class="btn ${page==='clients'?'goldbtn':'light'}" onclick="page='clients';render()">العملاء (${nc})</button><button type="button" class="btn ${page==='poa'?'goldbtn':'light'}" onclick="page='poa';render()">التوكيلات (${np})</button><span class="muted" style="margin-inline-start:auto">شاشة واحدة — تبويبان</span></div>`;};
   render=function(){
     priorRender();
     if(page!=='poa')return;
+    const tabsHost=$('#app');
+    if(tabsHost&&!tabsHost.querySelector('#mkClientsPoaTabsV90')){const d=document.createElement('div');d.innerHTML=mkTabsBarV90();const bar=d.firstElementChild;if(bar)tabsHost.insertBefore(bar,tabsHost.firstChild);}
     const tableEl=$('#app table');if(!tableEl)return;
     const head=tableEl.querySelector('thead tr');if(head&&!head.querySelector('[data-v73="client"]')){const th=document.createElement('th');th.dataset.v73='client';th.textContent='ملف الموكل';head.appendChild(th);}
     const q=norm(window.poaSearch||'');
@@ -391,8 +403,18 @@ document.addEventListener('click',function(e){
     [...tableEl.querySelectorAll('tbody tr')].forEach((tr,i)=>{
       const p=visible[i];if(!p||tr.querySelector('[data-v73="client"]'))return;
       const td=document.createElement('td');td.dataset.v73='client';const client=clientById(p.clientId);
+      const nmClient=client||(db.clients||[]).find(x=>norm(x.name)===norm(p.name));
+      const numCell=tr.cells[2];
+      if(numCell&&nmClient&&!numCell.querySelector('[data-v90="nm"]')){const d2=document.createElement('div');d2.dataset.v90='nm';d2.className='muted';d2.style.cssText='font-size:11px;margin-top:2px;white-space:nowrap';d2.textContent='الموكل: '+nmClient.name;numCell.appendChild(d2);}
       if(client){td.innerHTML=`<button class="btn light" onclick="openLinkedClientV73(${JSON.stringify(client.clientId).replace(/"/g,'&quot;')})">${esc(client.name)}</button>${canManageOffice()?`<button class="btn light" style="margin-inline-start:4px" onclick="linkPoaToClientV73(${db.powerOfAttorneys.indexOf(p)})">تغيير</button>`:''}`;}
-      else td.innerHTML=`<span class="pill open">غير مرتبط</span> ${canManageOffice()?`<button class="btn goldbtn" onclick="linkPoaToClientV73(${db.powerOfAttorneys.indexOf(p)})">ربط بموكل</button>`:''}`;
+      else{
+        // UI-only name fallback: records whose stored clientId no longer resolves are
+        // still identifiable when the name matches a client. Nothing is written here;
+        // the existing link action does the write when the office manager confirms.
+        const byName=(db.clients||[]).find(x=>norm(x.name)===norm(p.name));
+        if(byName){td.innerHTML=`<span class="pill open">مطابقة بالاسم</span> <button class="btn light" onclick="openLinkedClientV73(${JSON.stringify(byName.clientId).replace(/"/g,'&quot;')})">${esc(byName.name)}</button>${canManageOffice()?`<button class="btn goldbtn" style="margin-inline-start:4px" onclick="linkPoaToClientV73(${db.powerOfAttorneys.indexOf(p)})">ربط</button>`:''}`;}
+        else td.innerHTML=`<span class="pill open">غير مربوط</span> ${canManageOffice()?`<button class="btn goldbtn" onclick="linkPoaToClientV73(${db.powerOfAttorneys.indexOf(p)})">ربط بموكل</button>`:''}`;
+      }
       tr.appendChild(td);
     });
   };
