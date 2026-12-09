@@ -112,7 +112,7 @@ window.MAKTABY_ASSET_URL = builtAsset;
       const canManage=()=>{try{return typeof canManageOffice==='function'&&canManageOffice()}catch(e){return false}};
       const canEnum=()=>{try{return typeof canViewEnumerations==='function'&&canViewEnumerations()}catch(e){return false}};
       const HUBS=[
-        {id:'clientsHub',label:'العملاء',show:()=>true,tabs:()=>{const t=[['clients','العملاء']];if(canManage()){t.push(['crm','العملاء المحتملون']);t.push(['crmBoard','لوحة المراحل']);}return t;}},
+        {id:'clientsHub',label:'العملاء والتوكيلات',show:()=>true,tabs:()=>{const t=[['clients','العملاء'],['poa','التوكيلات']];if(canManage()){t.push(['crm','العملاء المحتملون']);t.push(['crmBoard','لوحة المراحل']);}return t;}},
         {id:'annHub',label:'المهام والإعلانات',show:()=>true,tabs:()=>{const t=[['tasks','المهام الإدارية'],['announcements','الإعلانات']];if(canEnum())t.push(['enumerations','أرقام الحصر']);return t;}},
         {id:'teamHub',label:'الفريق',show:()=>true,tabs:()=>{const t=[['employees','شركاء النجاح'],['achievements','الإنجازات']];if(isAdm())t.push(['staffAdmin','الحسابات والصلاحيات']);return t;}},
         {id:'logHub',label:'السجل والأرشيف',show:()=>true,tabs:()=>[['archive','الأرشيف'],['auditTrail','سجل النشاطات']]},
