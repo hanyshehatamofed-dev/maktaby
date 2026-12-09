@@ -68,7 +68,8 @@ function setCloudStatus(t){let el=document.getElementById('cloudStatus');if(el)e
    Polling used to download the whole office state on every cycle. These helpers
    read only revision tokens and row counts, and remember them after every
    accepted load/save, so a poll costs a few KB instead of the full state. */
-let __mkSyncMarkers=null,__mkMarkerSkips=0,__mkFirstProbeSkipped=false;
+let __mkSyncMarkers=null,__mkMarkerSkips=0;
+const __mkPageStart=Date.now();
 const __mkMarkerSignature=(m)=>m?[m.office||'',m.employee||'',m.financial||'',m.expenses??'',m.documents??'',m.approvals??''].join('|'):null;
 function __mkRememberMarkers(m){if(m)__mkSyncMarkers=m;}
 function __mkTouchMarkers(partial){if(!__mkSyncMarkers||!partial)return;for(const k in partial){const v=partial[k];if(v!==undefined&&v!==null)__mkSyncMarkers[k]=v;}}
@@ -94,14 +95,14 @@ async function mkFetchSyncMarkers(){
  }catch(_){return null;}
 }
 async function mkStateIsStale(){
- // First probe of a session has no baseline to compare against, so its only possible
- // outcome is "adopt these values and report fresh". The full load that is already on
- // its way records that baseline itself when it finishes, and this probe fires right
- // beside it: it opens six requests at once, saturating the browser's per-host
- // connections, and the load's own reads queue behind it (~0.35 s measured on the first
- // open). Skip it once per page life. If no baseline has appeared by the next probe the
- // old behavior resumes, so a failed first load still recovers as before.
- if(!__mkSyncMarkers&&!__mkFirstProbeSkipped){__mkFirstProbeSkipped=true;return false;}
+ // Before the first full load finishes there is no baseline to compare against, so every
+ // probe in that window can only answer "adopt these values and report fresh". The load
+ // records the same baseline itself when it ends. Meanwhile each probe opens six requests
+ // at once, which saturates the browser's per-host connections and pushes the load's own
+ // reads behind it (~0.35-0.5 s measured on the first open). Skip probes during the boot
+ // window only, and fall back to the old behavior after 20 s so a failed first load still
+ // recovers the way it did before.
+ if(!__mkSyncMarkers&&!window.__mkStateLoaded&&(Date.now()-__mkPageStart)<20000)return false;
  const fresh=await mkFetchSyncMarkers();
  if(!fresh)return true;
  if(!__mkSyncMarkers){__mkRememberMarkers(fresh);return false;}
