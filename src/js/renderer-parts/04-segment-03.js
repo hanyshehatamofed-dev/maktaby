@@ -110,7 +110,7 @@
    $('#app').insertAdjacentHTML('beforeend',html);
    makeAccountsSectionsCollapsibleV10();
  };
- render=function(){priorRender();const c=document.querySelector('[data-page="clients"]');if(c)c.textContent='العملاء';const e=document.querySelector('[data-page="employees"]');if(e)e.textContent='شركاء النجاح';};
+ render=function(){priorRender();const c=document.querySelector('[data-page="clients"]');if(c)c.textContent='العملاء والتوكيلات';const e=document.querySelector('[data-page="employees"]');if(e)e.textContent='شركاء النجاح';};
 })();
 
 
@@ -135,11 +135,8 @@ let editingPoaIndex = null;
     // No embedded seed import. Existing local/cloud records remain as loaded.
 
   };
-  const nav=document.querySelector('.nav');
-  if(nav && !nav.querySelector('[data-page="poa"]')){
-    const b=document.createElement('button');b.type='button';b.dataset.page='poa';b.textContent='التوكيلات';nav.insertBefore(b,nav.querySelector('[data-page="tasks"]'));
-    b.onclick=()=>{if(!currentUser)return;page='poa';render();};
-  }
+  // One sidebar entry for both views: the clients button opens the unified screen,
+  // and the POA register stays reachable through the tab bar and the existing page='poa' route.
   const oldRender=render;
   render=function(){
     if(page!=='poa'){oldRender();return;}
@@ -158,7 +155,7 @@ let editingPoaIndex = null;
     });
     $('#app').innerHTML=`<div class="pagehead"><div><h1>سجل التوكيلات</h1><div class="sub">قاعدة بيانات التوكيلات — ${db.powerOfAttorneys.length.toLocaleString('en-US')} سجل، مع الاحتفاظ بتكرار أرقام المسلسل كسجلات مستقلة.</div></div>${canManageOffice()?`<button class="btn goldbtn" onclick="addPoaV69(${nextSerial})">+ إضافة توكيل</button>`:''}</div><div class="toolbar" style="margin-bottom:12px"><input class="search" type="search" placeholder="ابحث بالاسم أو رقم التوكيل أو السنة أو مكتب التوثيق..." value="${esc(window.poaSearch||'')}" oninput="window.poaSearch=this.value;window.poaLimit=200;scheduleSearchRender()"><span class="badge">نتائج البحث: ${list.length}</span><button class="btn light" onclick="exportPoaCsvV69()">تصدير كشف CSV</button></div>${table(['المسلسل','الاسم','رقم التوكيل','السنة / التاريخ','مكتب التوثيق','ملاحظات','المرفقات','الإجراءات'],rows)}${list.length>shown.length?`<div style="margin:14px 0;text-align:center"><button class="btn light" type="button" onclick="window.poaLimit=${poaLimit+300};render()">عرض المزيد (${(list.length-shown.length).toLocaleString('en-US')} متبقي)</button></div>`:''}`;
     $('#topTitle').textContent='التوكيلات';
-    document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.page==='poa'));
+    document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.page==='clients'));
   };
   function openPoaEditorV11(index,serial){
     if(!canManageOffice())return;
