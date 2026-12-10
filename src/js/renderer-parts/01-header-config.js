@@ -18,7 +18,16 @@ const SUPABASE_PUBLISHABLE_KEY="sb_publishable_weKDTbM9ZxpZ0fSEFZbjew_m9ZrOvfL";
  const nativeFetch=window.fetch.bind(window);
  const recent=new Map();
  const windowMs=20;const T0=Date.now();const winNow=()=>Date.now()-T0<30000?3000:windowMs;
- const metrics=window.__MAKTABY_REQUEST_METRICS={eligible:0,dispatched:0,deduplicated:0,windowMs};
+ const metrics=window.__MAKTABY_REQUEST_METRICS={eligible:0,dispatched:0,deduplicated:0,timeouts:0,windowMs};
+ // A REST read that never returns must not leave the office staring at a spinner: abort it and say so.
+ const DEFAULT_READ_TIMEOUT_MS=20000;
+ const readTimeoutMs=()=>{const v=Number(window.__MAKTABY_READ_TIMEOUT_MS);return Number.isFinite(v)&&v>0?v:DEFAULT_READ_TIMEOUT_MS;};
+ function withReadTimeout(init){
+   if(init&&init.signal)return {init,cleanup:()=>{}};
+   const controller=new AbortController();
+   const timer=setTimeout(()=>{try{controller.abort();}catch(_){}} ,readTimeoutMs());
+   return {init:Object.assign({},init||{},{signal:controller.signal}),cleanup:()=>clearTimeout(timer)};
+ }
  function headerKey(input,init){
    const headers=new Headers(input instanceof Request?input.headers:undefined);
    new Headers(init&&init.headers||undefined).forEach((v,k)=>headers.set(k,v));
@@ -36,7 +45,8 @@ const SUPABASE_PUBLISHABLE_KEY="sb_publishable_weKDTbM9ZxpZ0fSEFZbjew_m9ZrOvfL";
    if(prior&&now-prior.startedAt<=winNow()){metrics.deduplicated++;return prior.promise.then(response=>response.clone());}
    const entry={startedAt:now,promise:null};
    metrics.dispatched++;
-   entry.promise=nativeFetch(input,init).then(response=>response).catch(error=>{if(recent.get(key)===entry)recent.delete(key);throw error;});
+   const timed=withReadTimeout(init);
+   entry.promise=nativeFetch(input,timed.init).then(response=>{timed.cleanup();return response;}).catch(error=>{timed.cleanup();if(recent.get(key)===entry)recent.delete(key);if(timed.init&&timed.init.signal&&timed.init.signal.aborted){metrics.timeouts++;const timeoutError=new Error('انتهت مهلة تحميل البيانات من السيرفر. تحقق من الاتصال ثم أعد المحاولة.');timeoutError.name='MaktabyTimeout';throw timeoutError;}throw error;});
    recent.set(key,entry);
    entry.promise.then(()=>setTimeout(()=>{if(recent.get(key)===entry)recent.delete(key);},winNow()),()=>{});
    return entry.promise.then(response=>response.clone());
@@ -47,4 +57,3 @@ window.sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{au
 const $=s=>document.querySelector(s), today=()=>new Date().toISOString().slice(0,10), plus=n=>{let d=new Date();d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)};
 // Coalesce rapid search keystrokes into one render; keeps the active input responsive.
 function scheduleSearchRender(){clearTimeout(window.__maktabySearchRenderTimer);const targetPage=page;window.__maktabySearchRenderTimer=setTimeout(()=>{if(page===targetPage)render();},180);}
-
