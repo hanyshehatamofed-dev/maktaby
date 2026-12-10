@@ -70,6 +70,10 @@
       paint(form, 'error', 'أدخل رقم مسلسل صحيحًا (رقم صحيح من ١ وأكبر).');
       return false;
     }
+    if (form.dataset.mkPoaEdit === '1' && raw === form.dataset.mkPoaOrigSerial) {
+      paint(form, 'ok', '');
+      return true;
+    }
     var hits = usedBy(n, EDIT_IDS.get(form));
     if (hits.length) {
       paint(form, 'error', 'رقم المسلسل ' + n + ' مستخدم بالفعل في توكيل: ' + ownerText(hits) + '. اختر رقمًا آخر — المقترح ' + (highest() + 1) + '.');
@@ -97,6 +101,8 @@
       field.value = String(highest() + 1);
     }
     EDIT_IDS.set(form, skip);
+    form.dataset.mkPoaOrigSerial = String(field.value || '').trim();
+    form.dataset.mkPoaEdit = isEdit ? '1' : '0';
 
     var note = field.parentNode && field.parentNode.querySelector('small');
     if (note) note.textContent = isEdit
