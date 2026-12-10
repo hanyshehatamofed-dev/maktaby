@@ -55,7 +55,15 @@
    }
   }catch(_){}
   const result=typeof previous==='function'?previous.call(this,e):undefined;
-  if(newName)setTimeout(function(){try{noticeV11(newName);revealV11(newName);}catch(_){}},320);
+  if(newName)setTimeout(function(){
+   try{
+    // Only claim success when the client really landed in the office data; a refused
+    // save rolls back and already shows its own message.
+    const saved=(Array.isArray(db.clients)?db.clients:[]).some(function(c){return String(c&&c.name||'').trim()===newName;});
+    if(!saved)return;
+    noticeV11(newName);revealV11(newName);
+   }catch(_){}
+  },320);
   return result;
  };
  console.info('MAKTABY new-client reveal loaded');
