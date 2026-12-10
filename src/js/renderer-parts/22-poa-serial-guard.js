@@ -76,9 +76,16 @@
     }
     var hits = usedBy(n, EDIT_IDS.get(form));
     if (hits.length) {
-      paint(form, 'error', 'رقم المسلسل ' + n + ' مستخدم بالفعل في توكيل: ' + ownerText(hits) + '. اختر رقمًا آخر — المقترح ' + (highest() + 1) + '.');
+      if (form.dataset.mkPoaConfirmed === raw) {
+        delete form.dataset.mkPoaConfirmed;
+        paint(form, 'ok', '');
+        return true;
+      }
+      form.dataset.mkPoaConfirmed = raw;
+      paint(form, 'warn', 'رقم المسلسل ' + n + ' مستخدم بالفعل في توكيل: ' + ownerText(hits) + '. لو ده نفس التوكيل ومعه موكل تاني، اضغط «حفظ التوكيل» مرة تانية للتأكيد. لو تقصد رقمًا جديدًا، غيّر الرقم — المقترح ' + (highest() + 1) + '.');
       return false;
     }
+    delete form.dataset.mkPoaConfirmed;
     paint(form, 'ok', '');
     return true;
   }
@@ -107,9 +114,9 @@
     var note = field.parentNode && field.parentNode.querySelector('small');
     if (note) note.textContent = isEdit
       ? 'المسلسل الحالي محفوظ كما هو. أي تغيير لازم يكون رقمًا غير مستخدم في توكيل آخر.'
-      : 'الرقم مقترح تلقائيًا (أعلى مسلسل + ١) ولا يمكن تكراره على توكيل آخر.';
+      : 'الرقم مقترح تلقائيًا (أعلى مسلسل + ١). لو الرقم مستخدم هيتعرض تحذير، وتأكيد الحفظ بضغطة تانية.';
 
-    field.addEventListener('input', function () { check(form); });
+    field.addEventListener('input', function () { delete form.dataset.mkPoaConfirmed; check(form); });
     field.addEventListener('blur', function () { check(form); });
   }
 
