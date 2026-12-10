@@ -12,7 +12,10 @@
   var EDIT_IDS = new WeakMap();
 
   function list() {
-    return (window.db && Array.isArray(db.powerOfAttorneys)) ? db.powerOfAttorneys : [];
+    try {
+      if (typeof db !== 'undefined' && db && Array.isArray(db.powerOfAttorneys)) return db.powerOfAttorneys;
+    } catch (err) { /* state not ready yet */ }
+    return [];
   }
   function highest() {
     return list().reduce(function (m, x) {
@@ -132,5 +135,5 @@
     var form = document.querySelector('form#' + FORM_ID);
     return form ? check(form) : null;
   };
-  window.mkPoaNextSerial = highest() + 1;
+  window.mkPoaNextSerial = function () { return highest() + 1; };
 })();
