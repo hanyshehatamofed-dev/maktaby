@@ -146,6 +146,15 @@
     if (head) head.insertAdjacentElement('afterend', box); else app.insertBefore(box, app.firstChild);
   }
 
+  function stickNotice(text) {
+    var until = Date.now() + 12000;
+    (function inject() {
+      if (Date.now() > until) return;
+      if (!document.getElementById('mkPoaAutoNote')) notice(text);
+      setTimeout(inject, 500);
+    })();
+  }
+
   function applyPoa(name, serial) {
     var client = clientList().filter(function (c) { return String(c && c.name || '').trim() === name; }).pop();
     if (!client) return null;
@@ -189,7 +198,7 @@
     if (!res) return;
     persist();
     repaint();
-    notice('اتسجل توكيل بمسلسل ' + p.serial + ' واتربط بالموكل «' + p.name + '»' + (res.joined ? ' على نفس التوكيل الموجود' : '') + '.');
+    stickNotice('اتسجل توكيل بمسلسل ' + p.serial + ' واتربط بالموكل «' + p.name + '»' + (res.joined ? ' على نفس التوكيل الموجود' : '') + '.');
   }
 
   document.addEventListener('submit', function (e) {
