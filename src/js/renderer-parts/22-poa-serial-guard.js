@@ -61,7 +61,7 @@
     if (field) field.style.borderColor = kind === 'error' ? '#c0392b' : '';
   }
 
-  function check(form) {
+  function check(form, arm) {
     var field = serialField(form);
     if (!field) return true;
     var raw = String(field.value || '').trim();
@@ -76,12 +76,12 @@
     }
     var hits = usedBy(n, EDIT_IDS.get(form));
     if (hits.length) {
-      if (form.dataset.mkPoaConfirmed === raw) {
+      if (arm && form.dataset.mkPoaConfirmed === raw) {
         delete form.dataset.mkPoaConfirmed;
         paint(form, 'ok', '');
         return true;
       }
-      form.dataset.mkPoaConfirmed = raw;
+      if (arm) form.dataset.mkPoaConfirmed = raw; else delete form.dataset.mkPoaConfirmed;
       paint(form, 'warn', 'رقم المسلسل ' + n + ' مستخدم بالفعل في توكيل: ' + ownerText(hits) + '. لو ده نفس التوكيل ومعه موكل تاني، اضغط «حفظ التوكيل» مرة تانية للتأكيد. لو تقصد رقمًا جديدًا، غيّر الرقم — المقترح ' + (highest() + 1) + '.');
       return false;
     }
@@ -116,15 +116,15 @@
       ? 'المسلسل الحالي محفوظ كما هو. أي تغيير لازم يكون رقمًا غير مستخدم في توكيل آخر.'
       : 'الرقم مقترح تلقائيًا (أعلى مسلسل + ١). لو الرقم مستخدم هيتعرض تحذير، وتأكيد الحفظ بضغطة تانية.';
 
-    field.addEventListener('input', function () { delete form.dataset.mkPoaConfirmed; check(form); });
-    field.addEventListener('blur', function () { check(form); });
+    field.addEventListener('input', function () { check(form, false); });
+    field.addEventListener('blur', function () { check(form, false); });
   }
 
   document.addEventListener('submit', function (e) {
     var form = e.target;
     if (!form || form.id !== FORM_ID) return;
     decorate(form);
-    if (!check(form)) {
+    if (!check(form, true)) {
       e.preventDefault();
       e.stopPropagation();
       var field = serialField(form);
@@ -146,7 +146,7 @@
   scan();
   window.mkPoaSerialCheck = function () {
     var form = document.querySelector('form#' + FORM_ID);
-    return form ? check(form) : null;
+    return form ? check(form, false) : null;
   };
   window.mkPoaNextSerial = function () { return highest() + 1; };
 })();
