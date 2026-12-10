@@ -105,12 +105,11 @@ function generatedServiceWorker() {
 
       [
         'index.html',
-        'track.html',
         'manifest.json',
         'js/maktaby-compute-worker.js'
       ].forEach(addFile);
 
-      for (const page of ['index.html', 'track.html']) {
+      for (const page of ['index.html']) {
         const pagePath = resolve(outputDir, page);
 
         if (!existsSync(pagePath)) continue;
