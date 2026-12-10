@@ -94,7 +94,7 @@
       '<input name="' + FIELD + '" type="number" step="1" min="1" list="mkPoaSerialListClient" autocomplete="off" value="' + String(highest() + 1) + '">' +
       '<datalist id="mkPoaSerialListClient">' + serialOptions() + '</datalist>' +
       '<small class="muted" id="' + FIELD + '_note"></small>';
-    grid.appendChild(wrap);
+    if (grid.firstChild) grid.insertBefore(wrap, grid.firstChild); else grid.appendChild(wrap);
     var input = wrap.querySelector('[name="' + FIELD + '"]');
     input.addEventListener('input', function () { hint(input); });
     input.addEventListener('change', function () { hint(input); });
@@ -238,6 +238,9 @@
       var modal = document.getElementById('modal');
       if (modal && modal.classList.contains('show')) decorate();
     }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    // «حفظ وإضافة آخر» re-renders the fields inside the same modal: put the field back.
+    new MutationObserver(function () { decorate(); })
+      .observe(document.getElementById('formFields') || document.body, { childList: true });
   } catch (e) { /* the submit hook still carries the serial */ }
 
   var origOpen = window.openForm;
