@@ -223,12 +223,20 @@
     bar.setAttribute('data-mk-ocr-bar', w.kind);
     bar.dir = 'rtl';
     bar.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px';
+    const inputId = 'mkOcrFile_' + w.kind;
     const input = document.createElement('input');
-    input.type = 'file'; input.accept = 'image/*'; input.setAttribute('capture', 'environment'); input.style.display = 'none';
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.id = inputId;
+    /* مش مخفي بـdisplay:none ومش فيه capture: كده الموبايل بيفتح شيت فيه الكاميرا والمعرض والملفات */
+    input.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0';
     input.addEventListener('change', () => { const f = input.files && input.files[0]; input.value = ''; if (f) start(f, w.kind); });
-    const btn = document.createElement('button');
-    btn.type = 'button'; btn.className = 'btn light'; btn.setAttribute('data-mk-ocr', w.kind); btn.textContent = w.label;
-    btn.addEventListener('click', () => input.click());
+    const btn = document.createElement('label');
+    btn.setAttribute('for', inputId);
+    btn.className = 'btn light';
+    btn.setAttribute('data-mk-ocr', w.kind);
+    btn.style.cssText = 'cursor:pointer;display:inline-flex;align-items:center;margin:0';
+    btn.textContent = w.label;
     const hint = document.createElement('small');
     hint.className = 'muted'; hint.textContent = 'القراءة على الجهاز — الصورة ما بتخرجش من المتصفح';
     bar.appendChild(btn); bar.appendChild(hint); bar.appendChild(input);
