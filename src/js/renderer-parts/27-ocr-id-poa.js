@@ -217,29 +217,41 @@
     { sel: 'crmLeadForm', kind: 'id', label: '📷 اقرأ صورة البطاقة', mode: 'before' },
     { sel: 'maktabyPoaFormV11', kind: 'poa', label: '📷 اقرأ صورة التوكيل', mode: 'top' }
   ];
+  function mkInput(id, withCapture, kind) {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.id = id;
+    if (withCapture) input.setAttribute('capture', 'environment');
+    /* مش مخفي بـdisplay:none عشان منتقي الملفات يفتح عادي على الموبايل */
+    input.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0';
+    input.addEventListener('change', () => { const f = input.files && input.files[0]; input.value = ''; if (f) start(f, kind); });
+    return input;
+  }
+  function mkLabel(id, kind, text) {
+    const l = document.createElement('label');
+    l.setAttribute('for', id);
+    l.className = 'btn light';
+    l.setAttribute('data-mk-ocr', kind);
+    l.style.cssText = 'cursor:pointer;display:inline-flex;align-items:center;margin:0';
+    l.textContent = text;
+    return l;
+  }
   function attach(w, form) {
     if (document.querySelector('[data-mk-ocr="' + w.kind + '"]')) return;
     const bar = document.createElement('div');
     bar.setAttribute('data-mk-ocr-bar', w.kind);
     bar.dir = 'rtl';
     bar.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px';
-    const inputId = 'mkOcrFile_' + w.kind;
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/*';
-    input.id = inputId;
-    /* مش مخفي بـdisplay:none ومش فيه capture: كده الموبايل بيفتح شيت فيه الكاميرا والمعرض والملفات */
-    input.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0';
-    input.addEventListener('change', () => { const f = input.files && input.files[0]; input.value = ''; if (f) start(f, w.kind); });
-    const btn = document.createElement('label');
-    btn.setAttribute('for', inputId);
-    btn.className = 'btn light';
-    btn.setAttribute('data-mk-ocr', w.kind);
-    btn.style.cssText = 'cursor:pointer;display:inline-flex;align-items:center;margin:0';
-    btn.textContent = w.label;
+    const camId = 'mkOcrFile_' + w.kind + '_cam';
+    const pickId = 'mkOcrFile_' + w.kind + '_pick';
     const hint = document.createElement('small');
     hint.className = 'muted'; hint.textContent = 'القراءة على الجهاز — الصورة ما بتخرجش من المتصفح';
-    bar.appendChild(btn); bar.appendChild(hint); bar.appendChild(input);
+    bar.appendChild(mkLabel(camId, w.kind, '📷 تصوير'));
+    bar.appendChild(mkLabel(pickId, w.kind, '🖼 من الجهاز'));
+    bar.appendChild(hint);
+    bar.appendChild(mkInput(camId, true, w.kind));
+    bar.appendChild(mkInput(pickId, false, w.kind));
     if (w.mode === 'before') form.parentNode.insertBefore(bar, form);
     else form.insertBefore(bar, form.firstChild);
   }
