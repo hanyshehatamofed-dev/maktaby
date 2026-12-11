@@ -217,25 +217,26 @@
     { sel: 'crmLeadForm', kind: 'id', label: '📷 اقرأ صورة البطاقة', mode: 'before' },
     { sel: 'maktabyPoaFormV11', kind: 'poa', label: '📷 اقرأ صورة التوكيل', mode: 'top' }
   ];
-  function mkInput(id, withCapture, kind) {
+  /* زرار = label فيه input من جواه مالي المكان. الضغطة بتحصل على الـinput نفسه:
+     مفيش for (مفيش تفعيل مزدوج)، ومفيش JavaScript بيستدعي click()، ومفيش إزاحة بره الشاشة. */
+  function mkBtn(kind, text, withCapture) {
+    const lab = document.createElement('label');
+    lab.className = 'btn light';
+    lab.setAttribute('data-mk-ocr', kind);
+    lab.style.cssText = 'position:relative;overflow:hidden;cursor:pointer;display:inline-flex;align-items:center;margin:0';
+    const span = document.createElement('span');
+    span.textContent = text;
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'image/*';
-    input.id = id;
     if (withCapture) input.setAttribute('capture', 'environment');
-    /* مش مخفي بـdisplay:none عشان منتقي الملفات يفتح عادي على الموبايل */
-    input.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0';
-    input.addEventListener('change', () => { const f = input.files && input.files[0]; input.value = ''; if (f) start(f, kind); });
-    return input;
-  }
-  function mkLabel(id, kind, text) {
-    const l = document.createElement('label');
-    l.setAttribute('for', id);
-    l.className = 'btn light';
-    l.setAttribute('data-mk-ocr', kind);
-    l.style.cssText = 'cursor:pointer;display:inline-flex;align-items:center;margin:0';
-    l.textContent = text;
-    return l;
+    input.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:0';
+    /* بلع الضغطة هنا يمنع أي معالج عام في التطبيق يعيد رسم البانل ويقفل المنتقي */
+    input.addEventListener('click', e => e.stopPropagation());
+    input.addEventListener('change', () => { const f = input.files && input.files[0]; if (f) start(f, kind); });
+    lab.appendChild(span);
+    lab.appendChild(input);
+    return lab;
   }
   function attach(w, form) {
     if (document.querySelector('[data-mk-ocr="' + w.kind + '"]')) return;
@@ -243,15 +244,11 @@
     bar.setAttribute('data-mk-ocr-bar', w.kind);
     bar.dir = 'rtl';
     bar.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px';
-    const camId = 'mkOcrFile_' + w.kind + '_cam';
-    const pickId = 'mkOcrFile_' + w.kind + '_pick';
     const hint = document.createElement('small');
     hint.className = 'muted'; hint.textContent = 'القراءة على الجهاز — الصورة ما بتخرجش من المتصفح';
-    bar.appendChild(mkLabel(camId, w.kind, '📷 تصوير'));
-    bar.appendChild(mkLabel(pickId, w.kind, '🖼 من الجهاز'));
+    bar.appendChild(mkBtn(w.kind, '📷 تصوير', true));
+    bar.appendChild(mkBtn(w.kind, '🖼 من الجهاز', false));
     bar.appendChild(hint);
-    bar.appendChild(mkInput(camId, true, w.kind));
-    bar.appendChild(mkInput(pickId, false, w.kind));
     if (w.mode === 'before') form.parentNode.insertBefore(bar, form);
     else form.insertBefore(bar, form.firstChild);
   }
