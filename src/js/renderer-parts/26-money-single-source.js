@@ -30,7 +30,7 @@
     let agreed = 0, collected = 0, pendingTotal = false;
     const detail = rows.map(a => {
       const total = Math.max(0, num(a.total));
-      const paid = pays().filter(p => String(p.agreementId) === String(a.id)).reduce((n, p) => n + Math.max(0, num(p.amount)), 0);
+      const paid = pays().filter(p => !p.voidedAt && String(p.agreementId) === String(a.id)).reduce((n, p) => n + Math.max(0, num(p.amount)), 0);
       const pending = !!a.pendingTotal && total === 0;
       if (pending) pendingTotal = true;
       agreed += total; collected += paid;
@@ -128,6 +128,73 @@
     } catch (e) { console.warn('[MAKTABY money fee card decorate]', e); }
   }
   window.mkMoneyRefresh = refresh;
+  /* ---------- lifecycle: snapshot / apply / void / repair ---------- */
+  function snapshot() {
+    return { agree: JSON.parse(JSON.stringify(agree())), pays: JSON.parse(JSON.stringify(pays())), tx: JSON.parse(JSON.stringify(db.transactions || [])) };
+  }
+  function restore(s) {
+    if (!s) return;
+    db.clientFeeAgreements = s.agree; db.clientFeePayments = s.pays; db.transactions = s.tx;
+  }
+  window.mkMoneySnapshot = snapshot;
+  window.mkMoneyRestore = restore;
+  window.mkMoneyApplyIncome = function (obj, prev) {
+    if (!obj) return { ok: true, patch: null };
+    const isFee = N(obj.category) === 'أتعاب';
+    const linkedPrev = !!(prev && (prev.feePaymentId || prev.agreementId));
+    if (linkedPrev) {
+      const sameClient = nrm(obj.client) === nrm(prev.client);
+      if (!isFee || !sameClient) {
+        return { blocked: true, message: 'الصف ده مربوط بدفعة أتعاب. مش مسموح تغيّر نوعه لـ«إيراد آخر» ولا اسم العميل عليه. الغِ الحركة وأنشئ واحدة جديدة، والدفعة هتتشال مع الإلغاء.' };
+      }
+    }
+    if (!isFee || !N(obj.client)) return { ok: true, patch: null };
+    const dup = (db.transactions || []).find(t => t && t !== prev && t.kind === 'وارد' && !t.voidedAt &&
+      nrm(t.client) === nrm(obj.client) && num(t.amount) === num(obj.amount) && N(t.date) === N(obj.date) &&
+      (!N(obj.title) || N(t.title) === N(obj.title)));
+    if (dup) {
+      return { blocked: true, message: 'فيه حركة وارد مسجلة بالفعل بنفس العميل والمبلغ والتاريخ' + (N(obj.title) ? ' والبيان' : '') + '. مش هتتسجل تاني عشان الفلوس ما تتعدش مرتين. لو دي دفعة تانية فعلًا، غيّر البيان أو التاريخ.' };
+    }
+    const link = window.mkMoneyLinkIncome(obj, prev);
+    if (link && link.cancelled) return { cancelled: true };
+    if (!link || !link.agreementId) return { ok: true, patch: null };
+    return { ok: true, patch: { agreementId: link.agreementId, paymentId: link.paymentId } };
+  };
+  window.mkMoneyVoidIncome = function (indexOrId, reason) {
+    const idx = typeof indexOrId === 'number' ? indexOrId : (db.transactions || []).findIndex(t => String(t.id) === String(indexOrId));
+    const tx = idx >= 0 ? (db.transactions || [])[idx] : null;
+    if (!tx) return { voided: false, paymentId: null };
+    const pid = N(tx.feePaymentId);
+    const pay = pid ? pays().find(p => String(p.id) === pid) : null;
+    if (!pay || pay.voidedAt) return { voided: false, paymentId: null };
+    pay.voidedAt = nowIso();
+    pay.voidedBy = who();
+    pay.voidReason = N(reason) || 'إلغاء حركة الوارد';
+    pay.voidedWithIncome = N(tx.id);
+    return { voided: true, paymentId: pay.id };
+  };
+  function repair() {
+    let changed = false;
+    const txById = new Map((db.transactions || []).map(t => [String(t.id), t]));
+    const seen = new Set();
+    pays().forEach(p => {
+      const tid = N(p.transactionId);
+      if (!tid || p.voidedAt) return;
+      const tx = txById.get(tid);
+      if (!tx) { p.voidedAt = nowIso(); p.voidedBy = 'mkMoneyRepair'; p.voidReason = 'حركة الوارد مش موجودة'; changed = true; return; }
+      if (tx.voidedAt) { p.voidedAt = nowIso(); p.voidedBy = 'mkMoneyRepair'; p.voidReason = 'حركة الوارد ملغية'; changed = true; return; }
+      if (seen.has(tid)) { p.voidedAt = nowIso(); p.voidedBy = 'mkMoneyRepair'; p.voidReason = 'دفعة مكررة على نفس الحركة'; changed = true; return; }
+      seen.add(tid);
+    });
+    (db.transactions || []).forEach(t => {
+      const pid = N(t.feePaymentId);
+      if (!pid) return;
+      const pay = pays().find(p => String(p.id) === pid);
+      if (!pay || pay.voidedAt) { delete t.feePaymentId; delete t.agreementId; changed = true; }
+    });
+    return changed;
+  }
+  window.mkMoneyRepair = repair;
   function reconcileRows() {
     return (db.transactions || []).filter(t => t && t.kind === 'وارد' && !t.voidedAt).map(t => {
       const client = findClient(t.client);
@@ -172,6 +239,7 @@
     } catch (e) { console.warn('[MAKTABY money reconcile button]', e); }
   }
   const origRender = render;
-  render = function () { const r = origRender.apply(this, arguments); try { injectReconcileButton(); } catch (e) { console.warn(e); } try { decorateFeeCard(); } catch (e) { console.warn(e); } return r; };
+  render = function () { try { repair(); } catch (e) { console.warn('[MAKTABY money repair]', e); } const r = origRender.apply(this, arguments); try { injectReconcileButton(); } catch (e) { console.warn(e); } try { decorateFeeCard(); } catch (e) { console.warn(e); } return r; };
+  try { repair(); } catch (e) { console.warn('[MAKTABY money repair]', e); }
   try { injectReconcileButton(); } catch (e) { console.warn(e); }
 })();
