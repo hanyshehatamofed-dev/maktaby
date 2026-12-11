@@ -98,6 +98,34 @@
         if (c) window.mountFeeAccountsV10({ type: 'client', id: clientKey(c), name: c.name, container: box });
       }
     } catch (e) { console.warn('[MAKTABY money refresh fee card]', e); }
+    try { decorateFeeCard(); } catch (e) { console.warn(e); }
+  }
+  window.mkMoneySetAgreementTotal = async function (id) {
+    const a = activeAgreements().find(x => String(x.id) === String(id));
+    if (!a) return;
+    const v = prompt('المبلغ الإجمالي المتفق عليه لهذا الاتفاق (جنيه):', String(Number(a.total) || ''));
+    if (v === null) return;
+    const n = Math.round(Number(v) * 100) / 100;
+    if (!Number.isFinite(n) || n < 0) { alert('أدخل مبلغًا صحيحًا.'); return; }
+    a.total = n; a.pendingTotal = n <= 0; a.totalSetAt = nowIso(); a.totalSetBy = who();
+    try { if (typeof save === 'function') await save(); } catch (e) { alert('تعذر الحفظ: ' + (e && e.message || e)); return; }
+    refresh();
+  };
+  function decorateFeeCard() {
+    try {
+      const box = document.getElementById('feeAccountsV10');
+      if (!box) return;
+      activeAgreements().forEach(a => {
+        if (!(a.pendingTotal && !(Number(a.total) > 0))) return;
+        const anchorBtn = box.querySelector('[data-fee-payment="' + a.id + '"]');
+        const cell = anchorBtn && anchorBtn.parentElement;
+        if (!cell || cell.querySelector('[data-mk-set-total]')) return;
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn light'; b.setAttribute('data-mk-set-total', ''); b.textContent = 'تحديد الإجمالي';
+        b.addEventListener('click', () => window.mkMoneySetAgreementTotal(a.id));
+        cell.prepend(b);
+      });
+    } catch (e) { console.warn('[MAKTABY money fee card decorate]', e); }
   }
   window.mkMoneyRefresh = refresh;
   function reconcileRows() {
@@ -144,6 +172,6 @@
     } catch (e) { console.warn('[MAKTABY money reconcile button]', e); }
   }
   const origRender = render;
-  render = function () { const r = origRender.apply(this, arguments); try { injectReconcileButton(); } catch (e) { console.warn(e); } return r; };
+  render = function () { const r = origRender.apply(this, arguments); try { injectReconcileButton(); } catch (e) { console.warn(e); } try { decorateFeeCard(); } catch (e) { console.warn(e); } return r; };
   try { injectReconcileButton(); } catch (e) { console.warn(e); }
 })();
