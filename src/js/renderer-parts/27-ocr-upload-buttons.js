@@ -6,7 +6,7 @@
   'use strict';
   if (window.__mkOcr) return;
   window.__mkOcr = true;
-  const VER = 'v9';
+  const VER = 'v10';
   const LOCAL = '/ocr/';
   const CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/';
   const AR = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
@@ -312,8 +312,8 @@
     if (!file) return;
     if (!/^image\//.test(file.type || '') && !/\.(jpe?g|png|webp)$/i.test(file.name || '')) return alert('اختر صورة (JPG أو PNG).');
     const t0 = Date.now();
-    const tick = (label, pct) => status(label, pct, Math.round((Date.now() - t0) / 1000) + ' ثانية'
-      + (pct < 88 ? ' · أول مرة بتنزّل ملفات القراءة (حوالي ٤ ميجا) وبتتخزن على الجهاز بعد كده' : ''));
+    const tick = (label, pct) => { window.__mkOcrPhase = label + ' (' + pct + '%)'; status(label, pct, Math.round((Date.now() - t0) / 1000) + ' ثانية'
+      + (pct < 88 ? ' · أول مرة بتنزّل ملفات القراءة (حوالي ٤ ميجا) وبتتخزن على الجهاز بعد كده' : '')); };
     tick('بنجهّز القراءة', 0);
     try {
       const { text, words, digitsRead } = await readImage(file, kind, tick);
@@ -330,7 +330,11 @@
       if (confirm(msg)) applyFields(kind, fields);
     } catch (e) {
       status('تعذرت القراءة', 100);
-      alert('تعذرت قراءة الصورة: ' + (e && e.message || e));
+      const name = (e && e.name) || 'Error';
+      const msg = (e && e.message) || String(e);
+      const phase = window.__mkOcrPhase || 'غير معروفة';
+      console.error('[MAKTABY ocr] failed at', phase, name, msg, e && e.stack);
+      alert('تعذرت قراءة الصورة في مرحلة «' + phase + '»:\n' + name + ': ' + msg);
     }
   }
 
