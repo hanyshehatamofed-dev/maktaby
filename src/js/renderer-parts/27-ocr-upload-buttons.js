@@ -22,6 +22,17 @@
     });
   }
   let libPromise = null;
+  /* نتأكد الأول إن ملفات القراءة نفسها بتتحمّل من الموقع، ولو فشلت نقول بالظبط أنهي ملف */
+  async function preflight() {
+    const urls = [LOCAL + 'lang/ara.traineddata.gz', LOCAL + 'lang/eng.traineddata.gz'];
+    for (const u of urls) {
+      let r;
+      try { r = await fetch(u, { cache: 'force-cache' }); }
+      catch (e) { throw new Error('ملفات القراءة مش بتتحمّل من الموقع (' + u + '): ' + (e && e.message || e)); }
+      if (!r.ok) throw new Error('ملفات القراءة مش موجودة على الموقع (' + u + ' → HTTP ' + r.status + ')');
+      try { await r.arrayBuffer(); } catch (e) { throw new Error('تحميل ملف القراءة اتقطع (' + u + ')'); }
+    }
+  }
   /* بنجرّب ملفات الموقع نفسه الأول (/ocr)، ولو مش موجودة نرجع للـCDN */
   function loadLib() {
     if (window.Tesseract) return Promise.resolve(window.Tesseract);
@@ -157,6 +168,8 @@
   };
   async function readImage(file, kind, onStep) {
     const T = await loadLib();
+    if (onStep) onStep('بنتأكد من ملفات القراءة', 2);
+    if (window.__mkOcrLocal) await preflight();
     const img = await toImage(file);
     const opts = { logger: m => { const ph = m && PHASES[m.status]; if (ph && onStep) onStep(ph[0], Math.round(ph[1] + (ph[2] - ph[1]) * (m.progress || 0))); } };
     if (window.__mkOcrLocal) {
@@ -282,7 +295,7 @@
     bar.dir = 'rtl';
     bar.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px';
     const hint = document.createElement('small');
-    hint.className = 'muted'; hint.textContent = 'القراءة على الجهاز — الصورة ما بتخرجش من المتصفح';
+    hint.className = 'muted'; hint.textContent = 'القراءة على الجهاز — الصورة ما بتخرجش من المتصفح (v2)';
     bar.appendChild(mkBtn(w.kind, '📷 تصوير', true));
     bar.appendChild(mkBtn(w.kind, '🖼 من الجهاز', false));
     bar.appendChild(hint);
