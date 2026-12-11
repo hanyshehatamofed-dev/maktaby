@@ -12,7 +12,7 @@
   (taskList||[]).forEach(x=>{if(x.status!=='تم التنفيذ'&&x.date&&x.date<t)out.push({kind:'مهمة متأخرة',date:x.date,who:x.client,detail:[x.task,x.assignee&&'المسؤول: '+x.assignee].filter(Boolean).join(' — '),level:'urgent',target:'tasks',icon:'📌'});});
   (db.announcements||[]).forEach(a=>{const d=a.deliveryDate||a.session;if(!a.archived&&!a.delivered&&a.status!=='تم الاستلام'&&d&&d<t)out.push({kind:'إعلان متأخر عن المتابعة',date:d,who:a.client,detail:[a.number&&'إعلان '+a.number,a.court].filter(Boolean).join(' — '),level:'urgent',target:'announcements',icon:'📣'});});
   (db.approvalRequests||[]).filter(x=>x.status==='pending').forEach(x=>out.push({kind:'طلب اعتماد معلق',date:x.created_at||x.createdAt||'',who:x.employee_name||x.employeeName||x.requested_by||'',detail:x.description||x.reason||x.type||'طلب يحتاج إلى مراجعة',level:'pending',target:'approvals',icon:'📝'}));
-  (db.appealCalculations||[]).forEach(x=>{if(x.dueDate&&x.dueDate>=t&&x.dueDate<=addN(7))out.push({kind:'ميعاد طعن يقترب',date:x.dueDate,who:x.client,detail:'قضية '+(x.caseNumber||'—')+' · '+(x.appealType||'ميعاد طعن'),level:'urgent',target:'cases',icon:'⏳'});});
+  (db.appealCalculations||[]).forEach(x=>{if(!x.filed&&!x.filedDate&&x.dueDate&&x.dueDate>=t&&x.dueDate<=addN(7))out.push({kind:'ميعاد طعن يقترب',date:x.dueDate,who:x.client,detail:'قضية '+(x.caseNumber||'—')+' · '+(x.appealType||'ميعاد طعن'),level:'urgent',target:'cases',icon:'⏳'});});
   return out.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
  }
  function close(){const panel=document.getElementById('mkFloatingNotifPanel'),btn=document.getElementById('mkFloatingNotifBtn');panel?.classList.remove('open');btn?.setAttribute('aria-expanded','false');}
