@@ -6,6 +6,7 @@
   'use strict';
   if (window.__mkOcr) return;
   window.__mkOcr = true;
+  const VER = 'v6';
   const LOCAL = '/ocr/';
   const CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/';
   const AR = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
@@ -73,20 +74,34 @@
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
     return new Uint8Array(await new Response(stream).arrayBuffer());
   }
-  async function preloadLangs(onStep) {
-    const langs = ['ara', 'eng'];
-    for (let i = 0; i < langs.length; i++) {
-      const lang = langs[i];
-      const key = './' + lang + '.traineddata';
-      let have = null;
-      try { have = await idbGet(key); } catch (e) { have = null; }
-      if (have) { if (onStep) onStep('ملفات القراءة متخزنة على الجهاز', 30 + i * 20); continue; }
-      if (onStep) onStep('بينزّل ملفات القراءة (' + lang + ') من الموقع', 10 + i * 20);
-      const gz = await fetchBytes(LOCAL + 'lang/' + lang + '.traineddata.gz');
-      const plain = await gunzipBytes(gz);
-      try { await idbPut(key, plain); } catch (e) { console.warn('[MAKTABY ocr] cache', e); }
-      if (onStep) onStep('ملفات القراءة جاهزة', 30 + i * 20);
+  /* ملف واحد ورا التاني (مش متوازي) + محاولة تانية لو الشبكة وقعت */
+  async function loadOneLang(lang, onStep, base) {
+    const key = './' + lang + '.traineddata';
+    try { if (await idbGet(key)) { if (onStep) onStep('ملفات القراءة (' + lang + ') متخزنة على الجهاز', base); return true; } } catch (e) { /* الكاش مش متاح */ }
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        if (onStep) onStep('بينزّل ملفات القراءة (' + lang + ')' + (attempt > 1 ? ' — محاولة تانية' : '') + ' من الموقع', base);
+        const gz = await fetchBytes(LOCAL + 'lang/' + lang + '.traineddata.gz');
+        const plain = await gunzipBytes(gz);
+        try { await idbPut(key, plain); } catch (e) { console.warn('[MAKTABY ocr] cache', e); }
+        if (onStep) onStep('ملفات القراءة (' + lang + ') جاهزة', base);
+        return true;
+      } catch (e) {
+        console.warn('[MAKTABY ocr] ' + lang + ' attempt ' + attempt + ': ' + (e && e.message || e));
+        if (attempt === 2) return false;
+        await new Promise(r => setTimeout(r, 1200));
+      }
     }
+    return false;
+  }
+  async function preloadLangs(onStep) {
+    /* العربي أساسي: لو فشل مفيش قراءة أصلاً */
+    const okAra = await loadOneLang('ara', onStep, 10);
+    if (!okAra) throw new Error('ملفات القراءة العربية مش بتتحمّل من الموقع — جرّب زرار 🔍 فحص');
+    /* الإنجليزي للأرقام بس: لو فشل نكمل ونقرأ النصوص ونقول له يكتب الأرقام بإيده */
+    const okEng = await loadOneLang('eng', onStep, 45);
+    window.__mkOcrHasEng = okEng;
+    return okEng;
   }
   /* بنجرّب ملفات الموقع نفسه الأول (/ocr)، ولو مش موجودة نرجع للـCDN */
   function loadLib() {
@@ -248,6 +263,7 @@
       const want = kind === 'poa'
         ? [['poaNumber', /رقم/, 6], ['year', /لسنة/, 4], ['serial', /المسلسل/, 8]]
         : [['nid', /القوم/, 14], ['serial', /المسلسل/, 8]];
+      if (!window.__mkOcrHasEng) return { text, words, digitsRead };
       await worker.reinitialize('eng', 1);
       await worker.setParameters({ tessedit_char_whitelist: '0123456789', tessedit_pageseg_mode: '7' });
       for (let i = 0; i < want.length; i++) {
@@ -318,6 +334,7 @@
       status('خلصت في ' + (ms / 1000).toFixed(1) + ' ثانية', 100);
       const msg = 'اتقرأ على الجهاز: ' + (got.map(k => LABELS[k]).join('، ') || 'لا شيء')
         + (miss.length ? '\n\nمحتاج تكتبه بإيدك: ' + miss.map(k => LABELS[k]).join('، ') : '')
+        + (window.__mkOcrHasEng ? '' : '\n\n(ملف الأرقام لسه ما نزلش على الجهاز — الأرقام هتتقرأ تلقائي في المرة الجاية)')
         + '\n\nتحب أكتب اللي اتقرأ في الفورم؟';
       if (confirm(msg)) applyFields(kind, fields);
     } catch (e) {
@@ -372,7 +389,7 @@
     box.style.cssText = 'position:fixed;inset:auto 8px 8px 8px;z-index:2147482400;background:#0f2f52;color:#fff;border-radius:12px;padding:12px 14px;font-size:12px;line-height:1.9;box-shadow:0 10px 30px #0006;max-height:70vh;overflow:auto';
     const head = document.createElement('div');
     head.style.cssText = 'font-weight:bold;margin-bottom:6px';
-    head.textContent = 'فحص ملفات القراءة (v3) — ' + location.origin;
+    head.textContent = 'فحص ملفات القراءة (' + VER + ') — ' + location.origin;
     box.appendChild(head);
     rows.forEach(r => { const d = document.createElement('div'); d.textContent = r; box.appendChild(d); });
     const close = document.createElement('button');
@@ -390,7 +407,7 @@
     bar.dir = 'rtl';
     bar.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px';
     const hint = document.createElement('small');
-    hint.className = 'muted'; hint.textContent = 'القراءة على الجهاز — الصورة ما بتخرجش من المتصفح (v5)';
+    hint.className = 'muted'; hint.textContent = 'القراءة على الجهاز — الصورة ما بتخرجش من المتصفح (' + VER + ')';
     bar.appendChild(mkBtn(w.kind, '📷 تصوير', true));
     bar.appendChild(mkBtn(w.kind, '🖼 من الجهاز', false));
     const chk = document.createElement('button');
