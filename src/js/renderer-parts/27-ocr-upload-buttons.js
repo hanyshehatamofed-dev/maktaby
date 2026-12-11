@@ -6,7 +6,7 @@
   'use strict';
   if (window.__mkOcr) return;
   window.__mkOcr = true;
-  const VER = 'v7';
+  const VER = 'v8';
   const LOCAL = '/ocr/';
   const CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/';
   const AR = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
@@ -360,6 +360,24 @@
     lab.appendChild(input);
     return lab;
   }
+  /* نفس الطلبات من جوه worker، عشان نعرف الفرق بين سياق الصفحة وسياق العامل */
+  function workerProbe(urls) {
+    return new Promise(resolve => {
+      let done = false;
+      const finish = v => { if (!done) { done = true; resolve(v); } };
+      try {
+        const src = 'self.onmessage = async (e) => { const out = []; for (const u of e.data) { const t0 = Date.now(); try { const r = await fetch(u); const b = await r.arrayBuffer(); out.push(u.split("/").pop() + " -> HTTP " + r.status + " | " + Math.round(b.byteLength / 1024) + " KB | " + (Date.now() - t0) + " ms"); } catch (err) { out.push(u.split("/").pop() + " -> FAIL " + (err && err.name || "Error") + ": " + (err && err.message || err)); } } self.postMessage(out); };';
+        const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'application/javascript' })));
+        w.onmessage = e => { finish(e.data); w.terminate(); };
+        w.onerror = e => { finish(['worker start failed: ' + (e && (e.message || e.type))]); };
+        w.postMessage(urls);
+        setTimeout(() => { try { w.terminate(); } catch (x) { /* ignore */ } finish(['no reply from the worker in 20s']); }, 20000);
+      } catch (e) {
+        finish(['worker start failed: ' + (e && e.message || e)]);
+      }
+    });
+  }
+
   /* فحص سريع بضغطة: بيجيب كل ملفات القراءة ويوري كود الاستجابة والحجم والزمن على الشاشة */
   async function selfCheck() {
     const files = ['tesseract.min.js', 'worker.min.js', 'core/tesseract-core-simd-lstm.wasm.js', 'lang/ara.traineddata.gz', 'lang/eng.traineddata.gz'];
@@ -382,7 +400,26 @@
     head.style.cssText = 'font-weight:bold;margin-bottom:6px';
     head.textContent = 'فحص ملفات القراءة (' + VER + ') — ' + location.origin;
     box.appendChild(head);
+    const mode = document.createElement('div');
+    mode.style.cssText = 'opacity:.85;margin-bottom:6px';
+    mode.textContent = 'assets: ' + (window.__mkOcrLocal ? 'local /ocr' : 'CDN') + ' | service worker: ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'active' : 'none');
+    box.appendChild(mode);
+    const sub = document.createElement('div');
+    sub.style.cssText = 'opacity:.85;margin:6px 0 2px';
+    sub.textContent = 'page fetch:';
+    box.appendChild(sub);
     rows.forEach(r => { const d = document.createElement('div'); d.textContent = r; box.appendChild(d); });
+    const sub2 = document.createElement('div');
+    sub2.style.cssText = 'opacity:.85;margin:8px 0 2px';
+    sub2.textContent = 'worker fetch:';
+    box.appendChild(sub2);
+    const wbox = document.createElement('div');
+    wbox.textContent = '...';
+    box.appendChild(wbox);
+    workerProbe([LOCAL + 'core/tesseract-core-simd-lstm.wasm.js', LOCAL + 'lang/ara.traineddata.gz']).then(lines => {
+      wbox.textContent = '';
+      lines.forEach(l => { const d = document.createElement('div'); d.textContent = l; wbox.appendChild(d); });
+    });
     const close = document.createElement('button');
     close.type = 'button'; close.className = 'btn light'; close.textContent = 'إغلاق'; close.style.marginTop = '8px';
     close.addEventListener('click', () => box.remove());
