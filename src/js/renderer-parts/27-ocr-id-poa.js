@@ -1,6 +1,7 @@
 /* MAKTABY — قراءة صورة البطاقة أو التوكيل على الجهاز نفسه (بدون إرسال الصورة أو النص لأي جهة).
    تمريرة أولى بالعربي تقرأ النص ومواضع الكلمات، ثم تمريرة أرقام (إنجليزي + أرقام فقط) على شريط
-   كل رقم (القومي/المسلسل/رقم التوكيل/السنة) بعد تكبيره، والنتيجة تُكتب في الفورم لمراجعتها قبل الحفظ. */
+   كل رقم (القومي/المسلسل/رقم التوكيل/السنة) بعد تكبيره، والنتيجة تُكتب في الفورم لمراجعتها قبل الحفظ.
+   الزرار بيتعلق على الفورم أول ما يظهر في الصفحة (فورم العميل المحتمل وفورم التوكيل في النافذة). */
 (() => {
   'use strict';
   if (window.__mkOcr) return;
@@ -61,7 +62,6 @@
     const letters = s.replace(/\s/g, '');
     return (s.match(/[\u0621-\u064A]/g) || []).length >= letters.length * 0.8 && s.split(/\s+/).length >= 2;
   }
-  function sameLine(words, w, tol) { const mid = (w.b.y0 + w.b.y1) / 2; return words.filter(x => Math.abs((x.b.y0 + x.b.y1) / 2 - mid) < (tol || 26)); }
   function digitStrip(words, labelRe, count) {
     const lab = words.find(w => labelRe.test(w.t));
     if (!lab) return null;
@@ -167,11 +167,12 @@
 
   /* ---------- الكتابة في الفورم ---------- */
   const LABELS = { name: 'الاسم', address: 'العنوان', national_id: 'الرقم القومي', birth_date: 'تاريخ الميلاد', serial: 'الرقم المسلسل', office: 'مكتب التوثيق', poaNumber: 'رقم التوكيل', year: 'سنة التوكيل', principal: 'الموكِّل', agent: 'الوكيل' };
-  function setField(form, name, v) { if (!v) return; const el = form.elements && form.elements.namedItem(name); if (el) el.value = v; }
+  const el = (form, name) => (form.elements && form.elements.namedItem(name)) || form.querySelector('[name="' + name + '"]');
+  function setField(form, name, v) { if (!v) return; const x = el(form, name); if (x) { x.value = v; x.dispatchEvent(new Event('input', { bubbles: true })); x.dispatchEvent(new Event('change', { bubbles: true })); } }
   function applyFields(kind, f) {
     if (kind === 'poa') {
-      const form = document.querySelector('#poaForm, form[data-poa-form]') || [...document.querySelectorAll('form')].find(x => x.elements && x.elements.namedItem('poaNumber'));
-      if (!form) return alert('افتح فورم التوكيل الأول.');
+      const form = document.getElementById('maktabyPoaFormV11');
+      if (!form) return alert('افتح نافذة التوكيل الأول.');
       setField(form, 'poaNumber', f.poaNumber); setField(form, 'serial', f.serial); setField(form, 'year', f.year);
       setField(form, 'office', f.office); setField(form, 'name', f.principal);
       form.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -211,29 +212,35 @@
     }
   }
 
-  function attach(host, kind, label) {
-    if (!host || host.querySelector('[data-mk-ocr="' + kind + '"]')) return;
+  /* ---------- تعليق الزرار على الفورم ---------- */
+  const WATCH = [
+    { sel: 'crmLeadForm', kind: 'id', label: '📷 اقرأ صورة البطاقة', mode: 'before' },
+    { sel: 'maktabyPoaFormV11', kind: 'poa', label: '📷 اقرأ صورة التوكيل', mode: 'top' }
+  ];
+  function attach(w, form) {
+    if (document.querySelector('[data-mk-ocr="' + w.kind + '"]')) return;
+    const bar = document.createElement('div');
+    bar.setAttribute('data-mk-ocr-bar', w.kind);
+    bar.dir = 'rtl';
+    bar.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px';
     const input = document.createElement('input');
     input.type = 'file'; input.accept = 'image/*'; input.setAttribute('capture', 'environment'); input.style.display = 'none';
-    input.addEventListener('change', () => { const f = input.files && input.files[0]; input.value = ''; if (f) start(f, kind); });
+    input.addEventListener('change', () => { const f = input.files && input.files[0]; input.value = ''; if (f) start(f, w.kind); });
     const btn = document.createElement('button');
-    btn.type = 'button'; btn.className = 'btn light'; btn.setAttribute('data-mk-ocr', kind); btn.textContent = label;
+    btn.type = 'button'; btn.className = 'btn light'; btn.setAttribute('data-mk-ocr', w.kind); btn.textContent = w.label;
     btn.addEventListener('click', () => input.click());
-    host.appendChild(btn); host.appendChild(input);
+    const hint = document.createElement('small');
+    hint.className = 'muted'; hint.textContent = 'القراءة على الجهاز — الصورة ما بتخرجش من المتصفح';
+    bar.appendChild(btn); bar.appendChild(hint); bar.appendChild(input);
+    if (w.mode === 'before') form.parentNode.insertBefore(bar, form);
+    else form.insertBefore(bar, form.firstChild);
   }
-  function wire() {
-    try {
-      if (typeof page === 'undefined') return;
-      if (page === 'crm') {
-        const f = document.getElementById('crmLeadForm');
-        if (f) attach(f.querySelector('.actions, .form-actions') || f.querySelector('button[type=submit]')?.parentElement || f, 'id', '📷 صورة البطاقة');
-      }
-      const pf = document.querySelector('#poaForm, form[data-poa-form]') || [...document.querySelectorAll('form')].find(x => x.elements && x.elements.namedItem('poaNumber'));
-      if (pf) attach(pf.querySelector('.actions, .form-actions') || pf.querySelector('button[type=submit]')?.parentElement || pf, 'poa', '📷 صورة التوكيل');
-    } catch (e) { console.warn('[MAKTABY ocr wire]', e); }
+  function attachAll() {
+    for (const w of WATCH) { const form = document.getElementById(w.sel); if (form && form.parentNode) attach(w, form); }
   }
-  const origRender = render;
-  render = function () { const r = origRender.apply(this, arguments); try { wire(); } catch (e) { console.warn(e); } return r; };
-  try { wire(); } catch (e) { console.warn(e); }
+  let queued = false;
+  function schedule() { if (queued) return; queued = true; setTimeout(() => { queued = false; try { attachAll(); } catch (e) { console.warn('[MAKTABY ocr]', e); } }, 150); }
+  try { new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) { console.warn('[MAKTABY ocr]', e); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', schedule); else schedule();
   window.mkOcrStart = start;
 })();
