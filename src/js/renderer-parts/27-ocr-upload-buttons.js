@@ -22,15 +22,70 @@
     });
   }
   let libPromise = null;
-  /* نتأكد الأول إن ملفات القراءة نفسها بتتحمّل من الموقع، ولو فشلت نقول بالظبط أنهي ملف */
-  async function preflight() {
-    const urls = [LOCAL + 'lang/ara.traineddata.gz', LOCAL + 'lang/eng.traineddata.gz'];
-    for (const u of urls) {
-      let r;
-      try { r = await fetch(u, { cache: 'force-cache' }); }
-      catch (e) { throw new Error('ملفات القراءة مش بتتحمّل من الموقع (' + u + '): ' + (e && e.message || e)); }
-      if (!r.ok) throw new Error('ملفات القراءة مش موجودة على الموقع (' + u + ' → HTTP ' + r.status + ')');
-      try { await r.arrayBuffer(); } catch (e) { throw new Error('تحميل ملف القراءة اتقطع (' + u + ')'); }
+  /* ملفات القراءة بتتحمّل هنا في الصفحة (مش جوه الـworker)، وتتحفظ في كاش tesseract نفسه
+     في IndexedDB، فالـworker بيلاقيها جاهزة ومش بيعمل أي طلب شبكة. */
+  const IDB_NAME = 'keyval-store';
+  const IDB_STORE = 'keyval';
+  function idbOpen() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open(IDB_NAME);
+      r.onupgradeneeded = () => { try { r.result.createObjectStore(IDB_STORE); } catch (e) { /* موجود */ } };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error || new Error('indexedDB'));
+    });
+  }
+  async function idbGet(key) {
+    const db = await idbOpen();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const g = tx.objectStore(IDB_STORE).get(key);
+      g.onsuccess = () => res(g.result);
+      g.onerror = () => rej(g.error);
+    });
+  }
+  async function idbPut(key, val) {
+    const db = await idbOpen();
+    return new Promise((res, rej) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(val, key);
+      tx.oncomplete = () => res(true);
+      tx.onerror = () => rej(tx.error);
+    });
+  }
+  function fetchBytes(url) {
+    const label = url.split('/').pop();
+    return fetch(url, { cache: 'force-cache' })
+      .then(r => { if (!r.ok) throw new Error(label + ' → HTTP ' + r.status); return r.arrayBuffer(); })
+      .catch(() => new Promise((res, rej) => {
+        const x = new XMLHttpRequest();
+        x.open('GET', url, true);
+        x.responseType = 'arraybuffer';
+        x.onload = () => (x.status >= 200 && x.status < 300 ? res(x.response) : rej(new Error(label + ' → HTTP ' + x.status)));
+        x.onerror = () => rej(new Error(label + ' → فشل الاتصال'));
+        x.send();
+      }))
+      .then(buf => new Uint8Array(buf))
+      .catch(e => { throw new Error('تحميل ' + label + ' فشل: ' + (e && e.message || e)); });
+  }
+  async function gunzipBytes(bytes) {
+    if (bytes[0] !== 31 || bytes[1] !== 139) return bytes; /* مش مضغوط */
+    if (typeof DecompressionStream === 'undefined') throw new Error('فك الضغط مش مدعوم في المتصفح ده');
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  async function preloadLangs(onStep) {
+    const langs = ['ara', 'eng'];
+    for (let i = 0; i < langs.length; i++) {
+      const lang = langs[i];
+      const key = './' + lang + '.traineddata';
+      let have = null;
+      try { have = await idbGet(key); } catch (e) { have = null; }
+      if (have) { if (onStep) onStep('ملفات القراءة متخزنة على الجهاز', 30 + i * 20); continue; }
+      if (onStep) onStep('بينزّل ملفات القراءة (' + lang + ') من الموقع', 10 + i * 20);
+      const gz = await fetchBytes(LOCAL + 'lang/' + lang + '.traineddata.gz');
+      const plain = await gunzipBytes(gz);
+      try { await idbPut(key, plain); } catch (e) { console.warn('[MAKTABY ocr] cache', e); }
+      if (onStep) onStep('ملفات القراءة جاهزة', 30 + i * 20);
     }
   }
   /* بنجرّب ملفات الموقع نفسه الأول (/ocr)، ولو مش موجودة نرجع للـCDN */
@@ -169,13 +224,13 @@
   async function readImage(file, kind, onStep) {
     const T = await loadLib();
     if (onStep) onStep('بنتأكد من ملفات القراءة', 2);
-    if (window.__mkOcrLocal) await preflight();
+    if (window.__mkOcrLocal) await preloadLangs(onStep);
     const img = await toImage(file);
     const opts = { logger: m => { const ph = m && PHASES[m.status]; if (ph && onStep) onStep(ph[0], Math.round(ph[1] + (ph[2] - ph[1]) * (m.progress || 0))); } };
     if (window.__mkOcrLocal) {
       opts.workerPath = LOCAL + 'worker.min.js';
       opts.corePath = LOCAL + 'core';
-      opts.langPath = LOCAL + 'lang';
+      opts.langPath = window.__mkOcrLangPath || (LOCAL + 'lang');
       opts.workerBlobURL = false;
     }
     const worker = await T.createWorker('ara', 1, opts);
@@ -326,7 +381,7 @@
     bar.dir = 'rtl';
     bar.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px';
     const hint = document.createElement('small');
-    hint.className = 'muted'; hint.textContent = 'القراءة على الجهاز — الصورة ما بتخرجش من المتصفح (v3)';
+    hint.className = 'muted'; hint.textContent = 'القراءة على الجهاز — الصورة ما بتخرجش من المتصفح (v4)';
     bar.appendChild(mkBtn(w.kind, '📷 تصوير', true));
     bar.appendChild(mkBtn(w.kind, '🖼 من الجهاز', false));
     const chk = document.createElement('button');
