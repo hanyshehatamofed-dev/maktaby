@@ -42,7 +42,7 @@
   const next=cs.map(x=>String(x.date||'')).filter(d=>d>=today()).sort()[0]||'—';
   const strip=document.createElement('div');strip.id='mkClientStrip';
   const sc=[['القضايا النشطة',cs.length],['الجلسة القادمة',next]];
-  if(canFees()){const t=sum(rows,totalOf),p=sum(rows,paidOf),r=sum(rows,remOf);sc.push(['المتفق عليه',moneyV54(t)],['المدفوع',moneyV54(p),'green'],['المتبقي',moneyV54(r),r>0?'red':'green']);}
+  if(canFees()){const __mkM=(typeof window.mkMoneyClientMoney==='function')?window.mkMoneyClientMoney(c):{agreed:sum(rows,totalOf),collected:sum(rows,paidOf),remaining:sum(rows,remOf),pendingTotal:false};const __mkPending=!!__mkM.pendingTotal&&!__mkM.agreed;sc.push(['المتفق عليه',__mkPending?'غير محدد':moneyV54(__mkM.agreed)],['المدفوع',moneyV54(__mkM.collected),'green'],['المتبقي',__mkPending?'—':moneyV54(__mkM.remaining),(!__mkPending&&__mkM.remaining>0)?'red':'green']);}
   strip.innerHTML=cards(sc);
   const tabs=document.createElement('div');tabs.id='mkClientTabs';tabs.className='mk2-tabs';
   const list=[['overview','نظرة عامة'],['cases','القضايا والجلسات'],...(canFees()?[['fees','الأتعاب والحسابات']]:[]),['exp','المصروفات'],['docs','المستندات']];
