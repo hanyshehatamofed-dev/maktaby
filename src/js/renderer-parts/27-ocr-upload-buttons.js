@@ -6,7 +6,7 @@
   'use strict';
   if (window.__mkOcr) return;
   window.__mkOcr = true;
-  const VER = 'v6';
+  const VER = 'v7';
   const LOCAL = '/ocr/';
   const CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/';
   const AR = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
@@ -242,15 +242,9 @@
     if (window.__mkOcrLocal) await preloadLangs(onStep);
     const img = await toImage(file);
     const opts = { logger: m => { const ph = m && PHASES[m.status]; if (ph && onStep) onStep(ph[0], Math.round(ph[1] + (ph[2] - ph[1]) * (m.progress || 0))); } };
-    let coreBlob = null;
     if (window.__mkOcrLocal) {
-      /* المحرك كمان بيتنزّل هنا ويتقدم للـworker كـBlob، فمفيش أي طلب شبكة جوه الـworker */
-      if (onStep) onStep('بينزّل محرك القراءة من الموقع', 5);
-      const coreBytes = await fetchBytes(LOCAL + 'core/tesseract-core-simd-lstm.wasm.js');
-      /* اللاحقة #core.js مطلوبة عشان المكتبة تعتبره ملف جاهز مش مجلد */
-      coreBlob = URL.createObjectURL(new Blob([coreBytes], { type: 'application/javascript' })) + '#core.js';
       opts.workerPath = LOCAL + 'worker.min.js';
-      opts.corePath = coreBlob;
+      opts.corePath = LOCAL + 'core';
       opts.langPath = window.__mkOcrLangPath || (LOCAL + 'lang');
       opts.workerBlobURL = false;
     }
@@ -275,10 +269,7 @@
         const got = digits(r.data && r.data.text);
         if (got) digitsRead[key] = got;
       }
-    } finally {
-      try { await worker.terminate(); } catch (e) { /* ignore */ }
-      if (coreBlob) setTimeout(() => { try { URL.revokeObjectURL(coreBlob.split('#')[0]); } catch (e) { /* ignore */ } }, 2000);
-    }
+    } finally { try { await worker.terminate(); } catch (e) { /* ignore */ } }
     if (onStep) onStep(100);
     return { text, words, digitsRead };
   }
