@@ -288,6 +288,37 @@
     lab.appendChild(input);
     return lab;
   }
+  /* فحص سريع بضغطة: بيجيب كل ملفات القراءة ويوري كود الاستجابة والحجم والزمن على الشاشة */
+  async function selfCheck() {
+    const files = ['tesseract.min.js', 'worker.min.js', 'core/tesseract-core-simd-lstm.wasm.js', 'lang/ara.traineddata.gz', 'lang/eng.traineddata.gz'];
+    const rows = [];
+    for (const f of files) {
+      const u = LOCAL + f;
+      const t0 = Date.now();
+      try {
+        const r = await fetch(u, { cache: 'no-store' });
+        const b = await r.arrayBuffer();
+        rows.push(f + ' → ' + (r.ok ? 'HTTP ' + r.status : 'فشل HTTP ' + r.status) + ' · ' + (b.byteLength / 1048576).toFixed(2) + ' ميجا · ' + (Date.now() - t0) + ' مللي');
+      } catch (e) {
+        rows.push(f + ' → فشل: ' + (e && e.message || e) + ' · ' + (Date.now() - t0) + ' مللي');
+      }
+    }
+    const box = document.createElement('div');
+    box.dir = 'rtl';
+    box.style.cssText = 'position:fixed;inset:auto 8px 8px 8px;z-index:2147482400;background:#0f2f52;color:#fff;border-radius:12px;padding:12px 14px;font-size:12px;line-height:1.9;box-shadow:0 10px 30px #0006;max-height:70vh;overflow:auto';
+    const head = document.createElement('div');
+    head.style.cssText = 'font-weight:bold;margin-bottom:6px';
+    head.textContent = 'فحص ملفات القراءة (v3) — ' + location.origin;
+    box.appendChild(head);
+    rows.forEach(r => { const d = document.createElement('div'); d.textContent = r; box.appendChild(d); });
+    const close = document.createElement('button');
+    close.type = 'button'; close.className = 'btn light'; close.textContent = 'إغلاق'; close.style.marginTop = '8px';
+    close.addEventListener('click', () => box.remove());
+    box.appendChild(close);
+    document.body.appendChild(box);
+  }
+  window.mkOcrSelfCheck = selfCheck;
+
   function attach(w, form) {
     if (document.querySelector('[data-mk-ocr="' + w.kind + '"]')) return;
     const bar = document.createElement('div');
@@ -295,9 +326,14 @@
     bar.dir = 'rtl';
     bar.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px';
     const hint = document.createElement('small');
-    hint.className = 'muted'; hint.textContent = 'القراءة على الجهاز — الصورة ما بتخرجش من المتصفح (v2)';
+    hint.className = 'muted'; hint.textContent = 'القراءة على الجهاز — الصورة ما بتخرجش من المتصفح (v3)';
     bar.appendChild(mkBtn(w.kind, '📷 تصوير', true));
     bar.appendChild(mkBtn(w.kind, '🖼 من الجهاز', false));
+    const chk = document.createElement('button');
+    chk.type = 'button'; chk.className = 'btn light'; chk.textContent = '🔍 فحص';
+    chk.style.cssText = 'font-size:11px;padding:6px 10px';
+    chk.addEventListener('click', () => { selfCheck(); });
+    bar.appendChild(chk);
     bar.appendChild(hint);
     if (w.mode === 'before') form.parentNode.insertBefore(bar, form);
     else form.insertBefore(bar, form.firstChild);
