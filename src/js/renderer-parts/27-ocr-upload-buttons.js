@@ -6,7 +6,7 @@
   'use strict';
   if (window.__mkOcr) return;
   window.__mkOcr = true;
-  const VER = 'v10';
+  const VER = 'v11';
   const LOCAL = '/ocr/';
   const CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/';
   const AR = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
@@ -202,11 +202,23 @@
   window.__mkOcrValidNid = validNid;
 
   /* ---------- قراءة الصورة ---------- */
+  /* صور الموبايل بتبقى كبيرة (١٢ ميجابكسل وأكتر) وده بياكل ذاكرة في المتصفح؛ بنصغّرها لأطول ضلع 1800 */
   async function toImage(file) {
     const url = URL.createObjectURL(file);
+    let img;
     try {
-      return await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('الصورة غير مقروءة.')); i.src = url; });
+      img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('الصورة غير مقروءة.')); i.src = url; });
     } finally { setTimeout(() => URL.revokeObjectURL(url), 4000); }
+    const maxSide = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
+    if (!maxSide || maxSide <= 1800) return img;
+    const k = 1800 / maxSide;
+    const c = document.createElement('canvas');
+    c.width = Math.round((img.naturalWidth || img.width) * k);
+    c.height = Math.round((img.naturalHeight || img.height) * k);
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    return c;
   }
   function cropCanvas(img, box, scale) {
     const s = scale || 3;
