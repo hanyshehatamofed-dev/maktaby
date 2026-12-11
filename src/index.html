@@ -256,11 +256,11 @@ window.MAKTABY_ASSET_URL = builtAsset;
 })();
 </script>
 <script type="module">
-/* Register shell-only PWA support; all live data/auth remain online. */
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-  window.addEventListener('load', function () {
-    navigator.serviceWorker.register('/sw.js', {scope: '/'})
-      .catch(function (error) { console.warn('MAKTABY PWA registration skipped:', error); });
-  });
+/* TEST BUILD (v8): service worker disabled on purpose while we trace the OCR worker failure.
+   Any previously registered worker is removed so it cannot sit between the page and the network. */
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistrations()
+    .then(function (regs) { regs.forEach(function (r) { r.unregister().catch(function () {}); }); })
+    .catch(function () {});
 }
 </script></body></html>
