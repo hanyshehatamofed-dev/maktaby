@@ -227,9 +227,15 @@
     if (window.__mkOcrLocal) await preloadLangs(onStep);
     const img = await toImage(file);
     const opts = { logger: m => { const ph = m && PHASES[m.status]; if (ph && onStep) onStep(ph[0], Math.round(ph[1] + (ph[2] - ph[1]) * (m.progress || 0))); } };
+    let coreBlob = null;
     if (window.__mkOcrLocal) {
+      /* المحرك كمان بيتنزّل هنا ويتقدم للـworker كـBlob، فمفيش أي طلب شبكة جوه الـworker */
+      if (onStep) onStep('بينزّل محرك القراءة من الموقع', 5);
+      const coreBytes = await fetchBytes(LOCAL + 'core/tesseract-core-simd-lstm.wasm.js');
+      /* اللاحقة #core.js مطلوبة عشان المكتبة تعتبره ملف جاهز مش مجلد */
+      coreBlob = URL.createObjectURL(new Blob([coreBytes], { type: 'application/javascript' })) + '#core.js';
       opts.workerPath = LOCAL + 'worker.min.js';
-      opts.corePath = LOCAL + 'core';
+      opts.corePath = coreBlob;
       opts.langPath = window.__mkOcrLangPath || (LOCAL + 'lang');
       opts.workerBlobURL = false;
     }
@@ -253,7 +259,10 @@
         const got = digits(r.data && r.data.text);
         if (got) digitsRead[key] = got;
       }
-    } finally { try { await worker.terminate(); } catch (e) { /* ignore */ } }
+    } finally {
+      try { await worker.terminate(); } catch (e) { /* ignore */ }
+      if (coreBlob) setTimeout(() => { try { URL.revokeObjectURL(coreBlob.split('#')[0]); } catch (e) { /* ignore */ } }, 2000);
+    }
     if (onStep) onStep(100);
     return { text, words, digitsRead };
   }
@@ -381,7 +390,7 @@
     bar.dir = 'rtl';
     bar.style.cssText = 'display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px';
     const hint = document.createElement('small');
-    hint.className = 'muted'; hint.textContent = 'القراءة على الجهاز — الصورة ما بتخرجش من المتصفح (v4)';
+    hint.className = 'muted'; hint.textContent = 'القراءة على الجهاز — الصورة ما بتخرجش من المتصفح (v5)';
     bar.appendChild(mkBtn(w.kind, '📷 تصوير', true));
     bar.appendChild(mkBtn(w.kind, '🖼 من الجهاز', false));
     const chk = document.createElement('button');
