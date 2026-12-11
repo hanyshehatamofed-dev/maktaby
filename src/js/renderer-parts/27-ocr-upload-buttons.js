@@ -6,22 +6,33 @@
   'use strict';
   if (window.__mkOcr) return;
   window.__mkOcr = true;
+  const LOCAL = '/ocr/';
   const CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/';
   const AR = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
   const N = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
   const digits = v => String(v || '').replace(/[٠-٩]/g, d => AR[d]).replace(/[^\d]/g, '');
 
+  function loadScript(src) {
+    return new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = src;
+      s.onload = () => res();
+      s.onerror = () => rej(new Error('تعذر تحميل ' + src));
+      document.head.appendChild(s);
+    });
+  }
   let libPromise = null;
+  /* بنجرّب ملفات الموقع نفسه الأول (/ocr)، ولو مش موجودة نرجع للـCDN */
   function loadLib() {
     if (window.Tesseract) return Promise.resolve(window.Tesseract);
     if (libPromise) return libPromise;
-    libPromise = new Promise((resolve, reject) => {
-      const s = document.createElement('script');
-      s.src = CDN + 'tesseract.min.js';
-      s.onload = () => (window.Tesseract ? resolve(window.Tesseract) : reject(new Error('محرك القراءة لم يُحمَّل.')));
-      s.onerror = () => reject(new Error('تعذر تحميل محرك القراءة. يلزم اتصال بالإنترنت مرة واحدة فقط لتحميله.'));
-      document.head.appendChild(s);
-    });
+    libPromise = loadScript(LOCAL + 'tesseract.min.js')
+      .then(() => { window.__mkOcrLocal = true; })
+      .catch(() => loadScript(CDN + 'tesseract.min.js'))
+      .then(() => {
+        if (!window.Tesseract) throw new Error('تعذر تحميل محرك القراءة.');
+        return window.Tesseract;
+      });
     return libPromise;
   }
   function collectWords(data) {
@@ -147,7 +158,14 @@
   async function readImage(file, kind, onStep) {
     const T = await loadLib();
     const img = await toImage(file);
-    const worker = await T.createWorker('ara', 1, { logger: m => { const ph = m && PHASES[m.status]; if (ph && onStep) onStep(ph[0], Math.round(ph[1] + (ph[2] - ph[1]) * (m.progress || 0))); } });
+    const opts = { logger: m => { const ph = m && PHASES[m.status]; if (ph && onStep) onStep(ph[0], Math.round(ph[1] + (ph[2] - ph[1]) * (m.progress || 0))); } };
+    if (window.__mkOcrLocal) {
+      opts.workerPath = LOCAL + 'worker.min.js';
+      opts.corePath = LOCAL + 'core';
+      opts.langPath = LOCAL + 'lang';
+      opts.workerBlobURL = false;
+    }
+    const worker = await T.createWorker('ara', 1, opts);
     const digitsRead = {};
     let text = '', words = [];
     try {
