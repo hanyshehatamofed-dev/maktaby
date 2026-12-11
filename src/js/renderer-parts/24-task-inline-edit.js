@@ -56,6 +56,9 @@
       }
     } catch (_) {}
     if (!archived) tasks[index] = updated;
+    // Moving a task into the archive touches another section, so the single-row
+    // path cannot express it: keep the full save for that case.
+    if (archived) { if (typeof save === 'function') save(); return; }
     persistTaskRow(index, updated, beforeTask(field, current));
   }
 
@@ -68,9 +71,11 @@
   // One round trip with only the edited task. The DB function is added separately;
   // until it exists (or if it errors) we fall back to the normal delta save.
   async function persistTaskRow(index, updated, before) {
+    // history lives inside the row, so it must travel with the patch or the edit
+    // history would be lost on the next reload.
     const patch = {};
     Object.keys(updated).forEach(k => {
-      if (k === 'history' || k === '_id') return;
+      if (k === '_id') return;
       patch[k] = updated[k];
     });
     try {
@@ -92,6 +97,13 @@
         return;
       }
       const msg = String((r && r.error && (r.error.message || r.error.code)) || '');
+      const code = String((r && r.error && r.error.code) || '');
+      // Someone else saved this section first: stop, do not fall back and overwrite.
+      if (code === '40001' || /revision conflict|changed on server/i.test(msg)) {
+        try { if (typeof alert === 'function') alert('حد تاني حفظ نفس القسم قبل التعديل. التعديل لم يُحفظ — أعد تحميل البيانات وكرر.'); } catch (_) {}
+        try { if (typeof loadCloudState === 'function') loadCloudState().catch(function () {}); } catch (_) {}
+        return;
+      }
       if (!/does not exist|PGRST202|404|schema cache/i.test(msg)) throw new Error(msg || 'patch failed');
     } catch (e) {
       console.warn('[MAKTABY inline task edit] row save unavailable, using full section save:', e && e.message);
@@ -192,6 +204,9 @@
       }
     });
   }
+
+  // exposed so the behaviour can be exercised in a test harness
+  window.__mkTaskInlineCommit = commit;
 
   const originalRender = render;
   render = function () {
