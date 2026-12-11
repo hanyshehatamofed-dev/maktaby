@@ -152,9 +152,9 @@
   function decorate() {
     if (typeof page === 'undefined' || page !== 'tasks') return;
     if (!canEditInline()) return;
-    const table = document.querySelector(TABLE_SEL);
-    if (!table) return;
-    const rows = Array.from(table.querySelectorAll('tbody tr'));
+    const tables = Array.from(document.querySelectorAll(TABLE_SEL));
+    if (!tables.length) return;
+    const rows = tables.reduce((all, t) => all.concat(Array.from(t.querySelectorAll('tbody tr'))), []);
     rows.forEach(tr => {
       if (tr.dataset.mkInlineEdit === '1') return;
       const index = taskIndexFromRow(tr);
@@ -207,6 +207,7 @@
 
   // exposed so the behaviour can be exercised in a test harness
   window.__mkTaskInlineCommit = commit;
+  window.__mkTaskInlineDecorate = decorate;
 
   const originalRender = render;
   render = function () {
