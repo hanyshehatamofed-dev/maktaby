@@ -6,7 +6,7 @@
   'use strict';
   if (window.__mkOcr) return;
   window.__mkOcr = true;
-  const VER = 'v8';
+  const VER = 'v9';
   const LOCAL = '/ocr/';
   const CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/';
   const AR = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
@@ -108,8 +108,8 @@
     if (window.Tesseract) return Promise.resolve(window.Tesseract);
     if (libPromise) return libPromise;
     libPromise = loadScript(LOCAL + 'tesseract.min.js')
-      .then(() => { window.__mkOcrLocal = true; })
-      .catch(() => loadScript(CDN + 'tesseract.min.js'))
+      .then(() => { window.__mkOcrLocal = true; window.__mkOcrLibError = null; })
+      .catch(e => { window.__mkOcrLibError = String((e && e.message) || e); return loadScript(CDN + 'tesseract.min.js'); })
       .then(() => {
         if (!window.Tesseract) throw new Error('تعذر تحميل محرك القراءة.');
         return window.Tesseract;
@@ -380,6 +380,7 @@
 
   /* فحص سريع بضغطة: بيجيب كل ملفات القراءة ويوري كود الاستجابة والحجم والزمن على الشاشة */
   async function selfCheck() {
+    try { await loadLib(); } catch (e) { /* الخطأ بيظهر في اللوحة */ }
     const files = ['tesseract.min.js', 'worker.min.js', 'core/tesseract-core-simd-lstm.wasm.js', 'lang/ara.traineddata.gz', 'lang/eng.traineddata.gz'];
     const rows = [];
     for (const f of files) {
@@ -402,7 +403,9 @@
     box.appendChild(head);
     const mode = document.createElement('div');
     mode.style.cssText = 'opacity:.85;margin-bottom:6px';
-    mode.textContent = 'assets: ' + (window.__mkOcrLocal ? 'local /ocr' : 'CDN') + ' | service worker: ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'active' : 'none');
+    mode.textContent = 'assets: ' + (window.__mkOcrLocal ? 'local /ocr' : 'CDN (المحلي ما اتحملش)')
+      + ' | service worker: ' + (navigator.serviceWorker && navigator.serviceWorker.controller ? 'active' : 'none')
+      + (window.__mkOcrLibError ? ' | خطأ المحلي: ' + window.__mkOcrLibError : '');
     box.appendChild(mode);
     const sub = document.createElement('div');
     sub.style.cssText = 'opacity:.85;margin:6px 0 2px';
@@ -416,7 +419,8 @@
     const wbox = document.createElement('div');
     wbox.textContent = '...';
     box.appendChild(wbox);
-    workerProbe([LOCAL + 'core/tesseract-core-simd-lstm.wasm.js', LOCAL + 'lang/ara.traineddata.gz']).then(lines => {
+    const abs = u => new URL(u, location.href).href;
+    workerProbe([abs(LOCAL + 'core/tesseract-core-simd-lstm.wasm.js'), abs(LOCAL + 'lang/ara.traineddata.gz')]).then(lines => {
       wbox.textContent = '';
       lines.forEach(l => { const d = document.createElement('div'); d.textContent = l; wbox.appendChild(d); });
     });
