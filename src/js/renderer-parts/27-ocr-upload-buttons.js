@@ -6,7 +6,7 @@
   'use strict';
   if (window.__mkOcr) return;
   window.__mkOcr = true;
-  const VER = 'v11';
+  const VER = 'v12';
   const LOCAL = '/ocr/';
   const CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/';
   const AR = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
@@ -202,23 +202,39 @@
   window.__mkOcrValidNid = validNid;
 
   /* ---------- قراءة الصورة ---------- */
-  /* صور الموبايل بتبقى كبيرة (١٢ ميجابكسل وأكتر) وده بياكل ذاكرة في المتصفح؛ بنصغّرها لأطول ضلع 1800 */
-  async function toImage(file) {
+  /* صور الموبايل بتبقى كبيرة (١٢ ميجابكسل وأكتر) وده بياكل ذاكرة في المتصفح؛
+     بنصغّرها لأطول ضلع 2400 فقط لو كانت أكبر، وبنسيب الأصل لو مش محتاجة تصغير. */
+  function loadImg(url) {
+    return new Promise((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => rej(new Error('الصورة غير مقروءة.'));
+      i.src = url;
+    });
+  }
+  function canvasToBlob(c) {
+    return new Promise(res => {
+      try { c.toBlob(b => res(b), 'image/jpeg', 0.92); } catch (e) { res(null); }
+    });
+  }
+  async function prepare(file, forceOriginal) {
     const url = URL.createObjectURL(file);
     let img;
-    try {
-      img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('الصورة غير مقروءة.')); i.src = url; });
-    } finally { setTimeout(() => URL.revokeObjectURL(url), 4000); }
-    const maxSide = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
-    if (!maxSide || maxSide <= 1800) return img;
-    const k = 1800 / maxSide;
+    try { img = await loadImg(url); } finally { setTimeout(() => URL.revokeObjectURL(url), 5000); }
+    const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+    const maxSide = Math.max(w0, h0);
+    if (forceOriginal || !maxSide || maxSide <= 2400) {
+      return { input: file, source: img, downscaled: false, size: w0 + '×' + h0 };
+    }
+    const k = 2400 / maxSide;
     const c = document.createElement('canvas');
-    c.width = Math.round((img.naturalWidth || img.width) * k);
-    c.height = Math.round((img.naturalHeight || img.height) * k);
+    c.width = Math.round(w0 * k);
+    c.height = Math.round(h0 * k);
     const ctx = c.getContext('2d');
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, c.width, c.height);
-    return c;
+    const blob = await canvasToBlob(c);
+    return { input: blob || file, source: c, downscaled: !!blob, size: c.width + '×' + c.height };
   }
   function cropCanvas(img, box, scale) {
     const s = scale || 3;
@@ -252,7 +268,7 @@
     const T = await loadLib();
     if (onStep) onStep('بنتأكد من ملفات القراءة', 2);
     if (window.__mkOcrLocal) await preloadLangs(onStep);
-    const img = await toImage(file);
+    const prep = await prepare(file);
     const opts = { logger: m => { const ph = m && PHASES[m.status]; if (ph && onStep) onStep(ph[0], Math.round(ph[1] + (ph[2] - ph[1]) * (m.progress || 0))); } };
     if (window.__mkOcrLocal) {
       opts.workerPath = LOCAL + 'worker.min.js';
@@ -262,14 +278,25 @@
     }
     const worker = await T.createWorker('ara', 1, opts);
     const digitsRead = {};
-    let text = '', words = [];
+    let text = '', words = [], conf = 0, source = prep.source, chars = 0;
     try {
-      const { data } = await worker.recognize(img, {}, { blocks: true });
-      text = data.text || ''; words = collectWords(data);
+      let { data } = await worker.recognize(prep.input, {}, { blocks: true });
+      text = data.text || ''; conf = Math.round(data.confidence || 0); chars = text.length; words = collectWords(data);
+      /* لو التصغير ضيّع النص، بنعيد المحاولة على الصورة الأصلية مرة واحدة */
+      if (!text.trim() && prep.downscaled) {
+        if (onStep) onStep('بيحاول تاني بالصورة الأصلية', 86);
+        const orig = await prepare(file, true);
+        source = orig.source;
+        const again = await worker.recognize(orig.input, {}, { blocks: true });
+        text = (again.data && again.data.text) || '';
+        conf = Math.round((again.data && again.data.confidence) || 0);
+        chars = text.length;
+        words = collectWords(again.data || {});
+      }
       const want = kind === 'poa'
         ? [['poaNumber', /رقم/, 6], ['year', /لسنة/, 4], ['serial', /المسلسل/, 8]]
         : [['nid', /القوم/, 14], ['serial', /المسلسل/, 8]];
-      if (!window.__mkOcrHasEng) return { text, words, digitsRead };
+      if (!window.__mkOcrHasEng) return { text, words, digitsRead, stats: { chars, conf, size: prep.size, langs: 'ara' } };
       await worker.reinitialize('eng', 1);
       await worker.setParameters({ tessedit_char_whitelist: '0123456789', tessedit_pageseg_mode: '7' });
       for (let i = 0; i < want.length; i++) {
@@ -277,13 +304,13 @@
         const strip = digitStrip(words, re, count);
         if (!strip) continue;
         if (onStep) onStep('بيقرأ الأرقام', 88 + Math.round(((i + 1) / want.length) * 10));
-        const r = await worker.recognize(cropCanvas(img, strip, 3));
+        const r = await worker.recognize(cropCanvas(source, strip, 3));
         const got = digits(r.data && r.data.text);
         if (got) digitsRead[key] = got;
       }
     } finally { try { await worker.terminate(); } catch (e) { /* ignore */ } }
-    if (onStep) onStep(100);
-    return { text, words, digitsRead };
+    if (onStep) onStep('خلصت', 100);
+    return { text, words, digitsRead, stats: { chars, conf, size: prep.size, langs: window.__mkOcrHasEng ? 'ara+eng' : 'ara' } };
   }
 
   /* ---------- الكتابة في الفورم ---------- */
@@ -328,16 +355,23 @@
       + (pct < 88 ? ' · أول مرة بتنزّل ملفات القراءة (حوالي ٤ ميجا) وبتتخزن على الجهاز بعد كده' : '')); };
     tick('بنجهّز القراءة', 0);
     try {
-      const { text, words, digitsRead } = await readImage(file, kind, tick);
+      const { text, words, digitsRead, stats } = await readImage(file, kind, tick);
       const fields = window.__mkOcrExtract(text, words, kind, digitsRead);
       const ms = Date.now() - t0;
       const got = Object.keys(fields).filter(k => fields[k]);
       const miss = Object.keys(fields).filter(k => !fields[k]);
-      console.info('[MAKTABY ocr]', kind, ms + 'ms', fields);
+      console.info('[MAKTABY ocr]', kind, ms + 'ms', stats, fields, (text || '').slice(0, 300));
       status('خلصت في ' + (ms / 1000).toFixed(1) + ' ثانية', 100);
-      const msg = 'اتقرأ على الجهاز: ' + (got.map(k => LABELS[k]).join('، ') || 'لا شيء')
+      if (!got.length) {
+        alert('المحرك اشتغل بس ما قراش نص من الصورة.\n'
+          + 'الحروف اللي رجعت: ' + stats.chars + ' · الثقة: ' + stats.conf + '% · مقاس الصورة: ' + stats.size + ' · اللغات: ' + stats.langs
+          + '\n\nجرّب صورة أوضح: البطاقة كلها داخل الصورة، إضاءة كويسة، ومن غير ميل.');
+        return;
+      }
+      const msg = 'اتقرأ على الجهاز: ' + got.map(k => LABELS[k]).join('، ')
         + (miss.length ? '\n\nمحتاج تكتبه بإيدك: ' + miss.map(k => LABELS[k]).join('، ') : '')
         + (window.__mkOcrHasEng ? '' : '\n\n(ملف الأرقام لسه ما نزلش على الجهاز — الأرقام هتتقرأ تلقائي في المرة الجاية)')
+        + '\n\nحروف: ' + stats.chars + ' · الثقة: ' + stats.conf + '% · ' + (ms / 1000).toFixed(1) + ' ثانية'
         + '\n\nتحب أكتب اللي اتقرأ في الفورم؟';
       if (confirm(msg)) applyFields(kind, fields);
     } catch (e) {
