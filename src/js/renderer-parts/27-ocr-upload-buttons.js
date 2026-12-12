@@ -6,7 +6,7 @@
   'use strict';
   if (window.__mkOcr) return;
   window.__mkOcr = true;
-  const VER = 'v12';
+  const VER = 'v13';
   const LOCAL = '/ocr/';
   const CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/';
   const AR = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
@@ -123,14 +123,52 @@
   }
 
   /* ---------- استخراج الحقول (منطق نقي قابل للاختبار) ---------- */
+  /* تنظيف عربي: تشكيل/تطويل/همزات/تاء مربوطة/أرقام هندية، وتوحيد المسافات */
+  function normAr(s) {
+    return String(s == null ? '' : s)
+      .replace(/[\u0640]/g, '')
+      .replace(/[\u064B-\u0652\u0670]/g, '')
+      .replace(/[أإآٱ]/g, 'ا').replace(/[ىئ]/g, 'ي').replace(/ة/g, 'ه')
+      .replace(/[٠-٩]/g, d => AR[d])
+      .replace(/[^\w\u0621-\u064A0-9]+/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+  }
+  /* بيدور على اللابل في أي سطر، ولو مفيش قيمة في نفس السطر بياخد السطر اللي بعده */
   function valueAfterLabel(text, labels) {
-    for (const line of String(text || '').split('\n').map(l => N(l))) {
+    const lines = String(text || '').split('\n');
+    const norm = lines.map(normAr);
+    for (let i = 0; i < norm.length; i++) {
+      const line = norm[i];
+      if (!line) continue;
       for (const lab of labels) {
-        const i = line.indexOf(lab);
-        if (i >= 0) { const v = line.slice(i + lab.length).replace(/^[:\s\-–—]+/, '').trim(); if (v) return v; }
+        const l = normAr(lab);
+        const at = line.indexOf(l);
+        if (at < 0) continue;
+        let v = line.slice(at + l.length).replace(/^[:\s\-–—]+/, '').trim();
+        if (!v && norm[i + 1]) v = norm[i + 1];
+        if (v && v !== l) return v;
       }
     }
     return '';
+  }
+  /* لو مفيش لابل: أول سطر شكل اسم، أو أطول سطر، أو سطر فيه كلمات عنوان */
+  function guessName(text) {
+    const lines = String(text || '').split('\n').map(normAr).filter(Boolean);
+    const bad = /اسم|رقم|تاريخ|عنوان|محل|ميلاد|ديانه|بطاقه|جمهوريه|مصر|مسلسل|قومي/;
+    for (const l of lines) if (!bad.test(l) && looksLikeName(l)) return l;
+    return '';
+  }
+  function guessAddress(text) {
+    const lines = String(text || '').split('\n').map(normAr).filter(Boolean);
+    const hit = lines.find(l => /شارع|ش\.|عماره|شقه|دور|قريه|مدينه|مركز|حي|القاهره|الجيزه|الاسكندريه|مصر/.test(l) && l.length > 8);
+    if (hit) return hit;
+    const longest = lines.filter(l => l.length > 12 && !/جمهوريه|بطاقه|رقم قومي/.test(l)).sort((a, b) => b.length - a.length)[0];
+    return longest || '';
+  }
+  /* أي 14 رقم في النص كله (لو الشريط المقصوص فشل) */
+  function nidFromText(text) {
+    const runs = String(text || '').replace(/[٠-٩]/g, d => AR[d]).match(/\d{14}/g) || [];
+    return runs.find(validNid) || '';
   }
   function cleanName(v) {
     let s = N(v).replace(/[|]+/g, '');
@@ -170,20 +208,23 @@
   }
   function nidBirth(n) { return validNid(n) ? ((+n[0] === 2 ? 1900 : 2000) + (+n.slice(1, 3))) + '-' + n.slice(3, 5) + '-' + n.slice(5, 7) : ''; }
   function extractId(text, d) {
-    const name = cleanName(valueAfterLabel(text, ['الاسم:', 'الاسم']));
-    const address = valueAfterLabel(text, ['العنوان:', 'العنوان']);
-    const serial = d.serial || digits(valueAfterLabel(text, ['المسلسل:', 'المسلسل']));
+    let name = cleanName(valueAfterLabel(text, ['الاسم', 'الاسم رباعي']));
+    if (!looksLikeName(name)) name = guessName(text);
+    let address = valueAfterLabel(text, ['العنوان', 'محل الاقامه', 'الاقامه']);
+    if (!address || address.length < 5) address = guessAddress(text);
+    const serial = d.serial || digits(valueAfterLabel(text, ['المسلسل']));
+    const nid = validNid(d.nid || '') ? d.nid : nidFromText(text);
     return {
       name: looksLikeName(name) ? name : '',
       address: address && address.length > 4 ? address : '',
-      national_id: validNid(d.nid || '') ? d.nid : '',
-      birth_date: nidBirth(d.nid || ''),
+      national_id: nid,
+      birth_date: nidBirth(nid),
       serial: /^\d{6,8}$/.test(serial) ? serial : ''
     };
   }
   function extractPoa(text, d) {
-    const office = cleanName(valueAfterLabel(text, ['مكتب توثيق', 'مكتب توثيق ']));
-    const poaLine = valueAfterLabel(text, ['توكيل رقم', 'توكيل رقم ']);
+    const office = cleanName(valueAfterLabel(text, ['مكتب توثيق', 'مكتب التوثيق', 'توثيق']));
+    const poaLine = valueAfterLabel(text, ['توكيل رقم', 'رقم التوكيل']);
     const m = /(\d{1,6})\s*لسنة\s*(\d{4})/.exec(poaLine || '') || /(\d{1,6})/.exec(poaLine || '');
     const serial = d.serial || digits(valueAfterLabel(text, ['المسلسل:', 'المسلسل']));
     const principal = afterSir(text, /حضر/);
@@ -217,12 +258,69 @@
       try { c.toBlob(b => res(b), 'image/jpeg', 0.92); } catch (e) { res(null); }
     });
   }
+  /* بيحدد نطاق الكلام في الصورة (أعلى كثافة حبر) عشان البطاقة لو جزء من كادر كبير */
+  function inkCrop(img) {
+    const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+    const maxW = 900;
+    const k = Math.min(1, maxW / Math.max(w0, h0));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w0 * k));
+    c.height = Math.max(1, Math.round(h0 * k));
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    let d;
+    try { d = ctx.getImageData(0, 0, c.width, c.height).data; } catch (e) { return null; }
+    const rowInk = new Array(c.height).fill(0), colInk = new Array(c.width).fill(0);
+    for (let y = 0; y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) {
+        const i = (y * c.width + x) * 4;
+        const v = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000;
+        if (v < 110) { rowInk[y]++; colInk[x]++; }
+      }
+    }
+    const rowT = Math.max(2, c.width * 0.008), colT = Math.max(2, c.height * 0.008);
+    let y0 = 0, y1 = c.height - 1, x0 = 0, x1 = c.width - 1;
+    while (y0 < y1 && rowInk[y0] < rowT) y0++;
+    while (y1 > y0 && rowInk[y1] < rowT) y1--;
+    while (x0 < x1 && colInk[x0] < colT) x0++;
+    while (x1 > x0 && colInk[x1] < colT) x1--;
+    const bw = x1 - x0, bh = y1 - y0;
+    if (bw < c.width * 0.25 || bh < c.height * 0.2) return null;
+    /* لو النطاق بيغطي الصورة كلها تقريبًا مفيش داعي للقص */
+    if (bw > c.width * 0.94 && bh > c.height * 0.94) return null;
+    const sx = w0 / c.width, sy = h0 / c.height;
+    const mx = bw * 0.03, my = bh * 0.05;
+    return {
+      x0: Math.max(0, (x0 - mx) * sx), y0: Math.max(0, (y0 - my) * sy),
+      x1: Math.min(w0, (x1 + mx) * sx), y1: Math.min(h0, (y1 + my) * sy)
+    };
+  }
+  function drawRegion(img, box, maxSide) {
+    const bw = box.x1 - box.x0, bh = box.y1 - box.y0;
+    const k = Math.min(1, (maxSide || 2400) / Math.max(bw, bh));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(bw * k));
+    c.height = Math.max(1, Math.round(bh * k));
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, box.x0, box.y0, bw, bh, 0, 0, c.width, c.height);
+    return c;
+  }
   async function prepare(file, forceOriginal) {
     const url = URL.createObjectURL(file);
     let img;
     try { img = await loadImg(url); } finally { setTimeout(() => URL.revokeObjectURL(url), 5000); }
     const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
     const maxSide = Math.max(w0, h0);
+    if (!forceOriginal) {
+      /* نقص نطاق الكلام الأول لو البطاقة جزء من كادر أكبر */
+      const crop = inkCrop(img);
+      if (crop) {
+        const c = drawRegion(img, crop, 2400);
+        const blob = await canvasToBlob(c);
+        if (blob) return { input: blob, source: c, downscaled: true, cropped: true, size: c.width + '×' + c.height };
+      }
+    }
     if (forceOriginal || !maxSide || maxSide <= 2400) {
       return { input: file, source: img, downscaled: false, size: w0 + '×' + h0 };
     }
@@ -296,7 +394,7 @@
       const want = kind === 'poa'
         ? [['poaNumber', /رقم/, 6], ['year', /لسنة/, 4], ['serial', /المسلسل/, 8]]
         : [['nid', /القوم/, 14], ['serial', /المسلسل/, 8]];
-      if (!window.__mkOcrHasEng) return { text, words, digitsRead, stats: { chars, conf, size: prep.size, langs: 'ara' } };
+      if (!window.__mkOcrHasEng) return { text, words, digitsRead, stats: { chars, conf, size: prep.size, cropped: !!prep.cropped, langs: 'ara' } };
       await worker.reinitialize('eng', 1);
       await worker.setParameters({ tessedit_char_whitelist: '0123456789', tessedit_pageseg_mode: '7' });
       for (let i = 0; i < want.length; i++) {
@@ -310,7 +408,7 @@
       }
     } finally { try { await worker.terminate(); } catch (e) { /* ignore */ } }
     if (onStep) onStep('خلصت', 100);
-    return { text, words, digitsRead, stats: { chars, conf, size: prep.size, langs: window.__mkOcrHasEng ? 'ara+eng' : 'ara' } };
+    return { text, words, digitsRead, stats: { chars, conf, size: prep.size, cropped: !!prep.cropped, langs: window.__mkOcrHasEng ? 'ara+eng' : 'ara' } };
   }
 
   /* ---------- الكتابة في الفورم ---------- */
@@ -331,6 +429,75 @@
     setField(form, 'client_name', f.name); setField(form, 'national_id', f.national_id); setField(form, 'address', f.address);
     form.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
+  const FIELD_ORDER = {
+    id: [['name', 'الاسم'], ['national_id', 'الرقم القومي'], ['address', 'العنوان'], ['birth_date', 'تاريخ الميلاد'], ['serial', 'الرقم المسلسل']],
+    poa: [['principal', 'الموكِّل'], ['poaNumber', 'رقم التوكيل'], ['year', 'سنة التوكيل'], ['serial', 'الرقم المسلسل'], ['office', 'مكتب التوثيق'], ['agent', 'الوكيل']]
+  };
+  /* لوحة مراجعة: الحقول قابلة للتعديل + النص الخام كامل، ومفيش كلمة «لا شيء» */
+  function reviewPanel(kind, fields, rawText, stats, apply) {
+    const old = document.getElementById('mkOcrReview');
+    if (old) old.remove();
+    const box = document.createElement('div');
+    box.id = 'mkOcrReview';
+    box.dir = 'rtl';
+    box.style.cssText = 'position:fixed;inset:0;background:#0006;z-index:2147482500;display:flex;align-items:flex-end;justify-content:center';
+    const card = document.createElement('div');
+    card.style.cssText = 'background:#fff;color:#243447;border-radius:14px 14px 0 0;width:min(560px,100%);max-height:88vh;overflow:auto;padding:14px 16px 18px;box-shadow:0 -8px 30px #0005';
+    box.appendChild(card);
+    const h = document.createElement('div');
+    h.style.cssText = 'font-weight:bold;font-size:15px;margin-bottom:4px';
+    h.textContent = 'مراجعة القراءة (' + VER + ')';
+    card.appendChild(h);
+    const meta = document.createElement('div');
+    meta.style.cssText = 'font-size:11px;margin-bottom:10px;opacity:.75';
+    meta.textContent = 'حروف: ' + stats.chars + ' · ثقة: ' + stats.conf + '% · ' + stats.size + (stats.cropped ? ' (مقصوصة)' : '') + ' · ' + stats.langs;
+    card.appendChild(meta);
+    if (stats.conf < 60) {
+      const warn = document.createElement('div');
+      warn.style.cssText = 'font-size:12px;color:#b45309;background:#fef3c7;border-radius:9px;padding:8px 10px;margin-bottom:10px';
+      warn.textContent = 'الصورة مش واضحة — صوّر البطاقة قريبة ومستقيمة. القيم اللي تحت تحتاج مراجعة.';
+      card.appendChild(warn);
+    }
+    const inputs = {};
+    (FIELD_ORDER[kind] || []).forEach(pair => {
+      const key = pair[0], label = pair[1];
+      const row = document.createElement('label');
+      row.style.cssText = 'display:block;margin:0 0 8px';
+      const t = document.createElement('div');
+      t.style.cssText = 'font-size:12px;margin-bottom:3px;opacity:.8';
+      t.textContent = label;
+      const inp = document.createElement('input');
+      inp.value = fields[key] || '';
+      inp.style.cssText = 'width:100%;padding:9px 10px;border:1px solid #cbd5e1;border-radius:9px;font-size:14px;font-family:inherit';
+      row.appendChild(t); row.appendChild(inp); card.appendChild(row);
+      inputs[key] = inp;
+    });
+    const rawWrap = document.createElement('details');
+    const sum = document.createElement('summary');
+    sum.style.cssText = 'font-size:12px;cursor:pointer;margin:6px 0';
+    sum.textContent = 'النص اللي رجع من الصورة (تقدر تنسخ منه)';
+    const ta = document.createElement('textarea');
+    ta.value = rawText || '';
+    ta.dir = 'rtl';
+    ta.style.cssText = 'width:100%;height:120px;font-size:12px;padding:8px;border:1px solid #cbd5e1;border-radius:9px;font-family:inherit';
+    rawWrap.appendChild(sum); rawWrap.appendChild(ta); card.appendChild(rawWrap);
+    const acts = document.createElement('div');
+    acts.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:12px';
+    const cancel = document.createElement('button');
+    cancel.type = 'button'; cancel.className = 'btn light'; cancel.textContent = 'إغلاق';
+    cancel.addEventListener('click', () => box.remove());
+    const ok = document.createElement('button');
+    ok.type = 'button'; ok.className = 'btn goldbtn'; ok.textContent = 'اكتب في الفورم';
+    ok.addEventListener('click', () => {
+      const out = {};
+      Object.keys(inputs).forEach(k => { out[k] = String(inputs[k].value || '').trim(); });
+      box.remove();
+      apply(out);
+    });
+    acts.appendChild(cancel); acts.appendChild(ok); card.appendChild(acts);
+    document.body.appendChild(box);
+  }
+
   function status(msg, pct, sub) {
     let b = document.getElementById('mkOcrStatus');
     if (!b) {
@@ -362,18 +529,13 @@
       const miss = Object.keys(fields).filter(k => !fields[k]);
       console.info('[MAKTABY ocr]', kind, ms + 'ms', stats, fields, (text || '').slice(0, 300));
       status('خلصت في ' + (ms / 1000).toFixed(1) + ' ثانية', 100);
-      if (!got.length) {
-        alert('المحرك اشتغل بس ما قراش نص من الصورة.\n'
-          + 'الحروف اللي رجعت: ' + stats.chars + ' · الثقة: ' + stats.conf + '% · مقاس الصورة: ' + stats.size + ' · اللغات: ' + stats.langs
+      if (!got.length && !String(text || '').trim()) {
+        alert('المحرك اشتغل بس ما رجعش أي نص من الصورة.\n'
+          + 'الثقة: ' + stats.conf + '% · المقاس: ' + stats.size + ' · اللغات: ' + stats.langs
           + '\n\nجرّب صورة أوضح: البطاقة كلها داخل الصورة، إضاءة كويسة، ومن غير ميل.');
         return;
       }
-      const msg = 'اتقرأ على الجهاز: ' + got.map(k => LABELS[k]).join('، ')
-        + (miss.length ? '\n\nمحتاج تكتبه بإيدك: ' + miss.map(k => LABELS[k]).join('، ') : '')
-        + (window.__mkOcrHasEng ? '' : '\n\n(ملف الأرقام لسه ما نزلش على الجهاز — الأرقام هتتقرأ تلقائي في المرة الجاية)')
-        + '\n\nحروف: ' + stats.chars + ' · الثقة: ' + stats.conf + '% · ' + (ms / 1000).toFixed(1) + ' ثانية'
-        + '\n\nتحب أكتب اللي اتقرأ في الفورم؟';
-      if (confirm(msg)) applyFields(kind, fields);
+      reviewPanel(kind, fields, text, stats, v => applyFields(kind, v));
     } catch (e) {
       status('تعذرت القراءة', 100);
       const name = (e && e.name) || 'Error';
