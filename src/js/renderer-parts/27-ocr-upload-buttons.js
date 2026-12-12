@@ -7,6 +7,48 @@
   if (window.__mkOcr) return;
   window.__mkOcr = true;
   const VER = 'v13';
+  /* مسار الذكاء الاصطناعي: اختياري، ومحتاج موافقة المستخدم لكل صورة على حدة.
+     المفتاح في أسرار المشروع جوه دالة السيرفر (ocr-read)، وعمره ما بيبقى في الصفحة.
+     الزرار ما بيظهرش غير بعد فحص حالة الدالة: لو مش منشورة أو مفتاحها مش مضبوط، مفيش أي صورة بتتحرك. */
+  const AI = { enabled: true, fn: 'ocr-read', label: 'Gemini', maxSide: 1400, q: 0.82 };
+  let aiState = null;
+  function aiReady() { return !!(AI.enabled && AI.fn); }
+  function fnClient() { return (typeof sb !== 'undefined' && sb && sb.functions) ? sb : null; }
+  async function fnErr(err) {
+    try { const j = await err.context.json(); return (j && (j.error || ('HTTP ' + err.context.status))) || 'net'; }
+    catch (e) { return 'net'; }
+  }
+  const AI_MSG = {
+    unauthorized: 'لازم تكون مسجل دخول بالبرنامج عشان المسار ده.',
+    forbidden: 'الحساب ده مش مفعّل في البرنامج.',
+    no_key: 'مفتاح الخدمة مش مضبوط على السيرفر.',
+    no_server: 'إعدادات السيرفر ناقصة.',
+    too_big: 'الصورة كبيرة على الخدمة.',
+    bad_type: 'نوع الصورة غير مدعوم.',
+    bad_image: 'الصورة مش مقروءة.',
+    rate_minute: 'طلبات كتير في دقيقة — استنى شوية.',
+    rate_day: 'وصلت الحد اليومي للذكاء الاصطناعي.',
+    provider_busy: 'الخدمة مشغولة، جرب بعد دقيقة.',
+    provider_timeout: 'الخدمة اتأخرت في الرد، جرب تاني.',
+    provider: 'الخدمة رفضت الطلب.',
+    bad_json: 'الرد مش مفهوم، جرب صورة أوضح.',
+    not_found: 'الدالة مش منشورة على السيرفر بعد.',
+    net: 'مفيش اتصال بالخدمة.'
+  };
+  function aiMsg(k) { return AI_MSG[String(k || '')] || ('الخدمة: ' + k); }
+  async function aiStatus(force) {
+    if (!aiReady()) return null;
+    if (aiState && !force) return aiState;
+    const c = fnClient();
+    if (!c) { aiState = { ok: false, why: 'net' }; return aiState; }
+    try {
+      const r = await c.functions.invoke(AI.fn, { body: { action: 'status' } });
+      if (r.error) { aiState = { ok: false, why: await fnErr(r.error) }; return aiState; }
+      const d = r.data || {};
+      aiState = d.key ? { ok: true, key: d.key, remaining: d.remaining || {}, limits: d.limits || {} } : { ok: false, why: 'no_key' };
+    } catch (e) { aiState = { ok: false, why: 'net' }; }
+    return aiState;
+  }
   const LOCAL = '/ocr/';
   const CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/';
   const AR = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9' };
@@ -433,6 +475,66 @@
     id: [['name', 'الاسم'], ['national_id', 'الرقم القومي'], ['address', 'العنوان'], ['birth_date', 'تاريخ الميلاد'], ['serial', 'الرقم المسلسل']],
     poa: [['principal', 'الموكِّل'], ['poaNumber', 'رقم التوكيل'], ['year', 'سنة التوكيل'], ['serial', 'الرقم المسلسل'], ['office', 'مكتب التوثيق'], ['agent', 'الوكيل']]
   };
+  function blobToBase64(blob) {
+    return new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onload = () => { const s = String(fr.result || ''); res(s.slice(s.indexOf(',') + 1)); };
+      fr.onerror = () => rej(new Error('قراءة الصورة فشلت'));
+      fr.readAsDataURL(blob);
+    });
+  }
+  /* بيسأل موافقة صريحة قبل ما أي صورة تخرج من الجهاز، وبيوضح إنها لكل صورة */
+  function askAiConsent(onYes) {
+    const box = document.createElement('div');
+    box.dir = 'rtl';
+    box.style.cssText = 'position:fixed;inset:0;background:#0007;z-index:2147482600;display:flex;align-items:center;justify-content:center;padding:16px';
+    const card = document.createElement('div');
+    card.style.cssText = 'background:#fff;color:#243447;border-radius:14px;max-width:420px;padding:16px;box-shadow:0 10px 30px #0006;font-size:13px;line-height:1.9';
+    card.innerHTML = '<b>الصورة هتخرج من الجهاز</b><br>'
+      + 'لو كمّلت، صورة المستند هتتبعت لخدمة ' + AI.label + ' على الإنترنت لقراءتها، ومش هتتخزن عندهم في المسار ده.<br>'
+      + 'ده بيحصل <b>لكل صورة</b> توافق عليها لوحدها، ومش تلقائي.<br><br>'
+      + 'لو مش موافق، اقفل واستخدم القراءة على الجهاز.';
+    const acts = document.createElement('div');
+    acts.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:12px';
+    const no = document.createElement('button');
+    no.type = 'button'; no.className = 'btn light'; no.textContent = 'إلغاء';
+    no.addEventListener('click', () => box.remove());
+    const yes = document.createElement('button');
+    yes.type = 'button'; yes.className = 'btn danger'; yes.textContent = 'موافق، ابعتها';
+    yes.addEventListener('click', () => { box.remove(); onYes(); });
+    acts.appendChild(no); acts.appendChild(yes);
+    card.appendChild(acts); box.appendChild(card); document.body.appendChild(box);
+  }
+  /* الصورة بتتصغر قبل الإرسال (أقصى ضلع 1400) عشان تبقى خفيفة وسريعة */
+  async function aiPayload(file) {
+    const url = URL.createObjectURL(file);
+    let img;
+    try { img = await loadImg(url); } finally { setTimeout(() => URL.revokeObjectURL(url), 5000); }
+    const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+    const k = Math.min(1, AI.maxSide / Math.max(w0, h0));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w0 * k)); c.height = Math.max(1, Math.round(h0 * k));
+    const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise(res => { try { c.toBlob(res, 'image/jpeg', AI.q); } catch (e) { res(null); } });
+    if (!blob) throw new Error('تعذر تجهيز الصورة');
+    return { blob: blob, size: c.width + '×' + c.height };
+  }
+  async function aiRead(file, kind, onStep) {
+    const c = fnClient();
+    if (!c) throw new Error(aiMsg('net'));
+    if (!file) throw new Error('مفيش صورة محفوظة للقراءة');
+    if (onStep) onStep('بنجهّز الصورة للخدمة', 40);
+    const p = await aiPayload(file);
+    if (onStep) onStep('بيبعت الصورة للخدمة بموافقتك', 60);
+    const b64 = await blobToBase64(p.blob);
+    const r = await c.functions.invoke(AI.fn, { body: { kind: kind, mime: 'image/jpeg', image: b64 } });
+    if (r.error) throw new Error(aiMsg(await fnErr(r.error)));
+    const d = r.data || {};
+    if (!d.fields) throw new Error(aiMsg(d.error || 'bad_json'));
+    return d.fields;
+  }
+
   /* لوحة مراجعة: الحقول قابلة للتعديل + النص الخام كامل، ومفيش كلمة «لا شيء» */
   function reviewPanel(kind, fields, rawText, stats, apply) {
     const old = document.getElementById('mkOcrReview');
@@ -482,7 +584,44 @@
     ta.style.cssText = 'width:100%;height:120px;font-size:12px;padding:8px;border:1px solid #cbd5e1;border-radius:9px;font-family:inherit';
     rawWrap.appendChild(sum); rawWrap.appendChild(ta); card.appendChild(rawWrap);
     const acts = document.createElement('div');
-    acts.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:12px';
+    acts.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px';
+    /* الزرار بيظهر بس بعد ما نتأكد إن الدالة شغالة ومفتاحها مضبوط — مفيش صورة بتتحرك قبل كده */
+    if (stats.conf < 60 && aiReady()) {
+      const slot = document.createElement('span');
+      slot.style.cssText = 'align-self:center;font-size:11px;opacity:.7';
+      slot.textContent = 'بنفحص خدمة الذكاء الاصطناعي…';
+      acts.appendChild(slot);
+      aiStatus().then(st => {
+        slot.textContent = '';
+        if (!st || !st.ok) {
+          slot.textContent = 'الذكاء الاصطناعي مش متاح دلوقتي (' + aiMsg(st && st.why) + ')';
+          return;
+        }
+        slot.style.cssText = 'align-self:center';
+        const aiBtn = document.createElement('button');
+        aiBtn.type = 'button'; aiBtn.className = 'btn light';
+        aiBtn.textContent = '☁️ اقرأ بالذكاء الاصطناعي';
+        if (st.remaining && st.remaining.day_left != null) aiBtn.title = 'المتبقي النهاردة: ' + st.remaining.day_left;
+        aiBtn.style.cssText = 'font-size:12px';
+        aiBtn.addEventListener('click', () => {
+          askAiConsent(async () => {
+            try {
+              aiBtn.textContent = 'بيقرأ…'; aiBtn.disabled = true;
+              const out = await aiRead(window.__mkOcrLastFile, kind, () => {});
+              let n = 0;
+              Object.keys(inputs).forEach(k => { if (out && out[k]) { inputs[k].value = String(out[k]); n++; } });
+              if (n) { aiBtn.textContent = 'اتقرأ بالذكاء الاصطناعي ✓ (' + n + ' حقل)'; aiStatus(true); }
+              else { aiBtn.textContent = 'الخدمة ما رجعتش حقول'; aiBtn.disabled = false; }
+            } catch (e) {
+              aiBtn.disabled = false;
+              aiBtn.textContent = '☁️ اقرأ بالذكاء الاصطناعي';
+              alert('الخدمة: ' + ((e && e.message) || e));
+            }
+          });
+        });
+        slot.appendChild(aiBtn);
+      });
+    }
     const cancel = document.createElement('button');
     cancel.type = 'button'; cancel.className = 'btn light'; cancel.textContent = 'إغلاق';
     cancel.addEventListener('click', () => box.remove());
@@ -520,6 +659,7 @@
     const t0 = Date.now();
     const tick = (label, pct) => { window.__mkOcrPhase = label + ' (' + pct + '%)'; status(label, pct, Math.round((Date.now() - t0) / 1000) + ' ثانية'
       + (pct < 88 ? ' · أول مرة بتنزّل ملفات القراءة (حوالي ٤ ميجا) وبتتخزن على الجهاز بعد كده' : '')); };
+    window.__mkOcrLastFile = file;
     tick('بنجهّز القراءة', 0);
     try {
       const { text, words, digitsRead, stats } = await readImage(file, kind, tick);
