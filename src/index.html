@@ -240,7 +240,7 @@ window.MAKTABY_ASSET_URL = builtAsset;
       window.MAKTABY_DEFERRED_READY=runDeferred;
       // The heavy optional bundles are only useful after login: on the login screen they were
       // ~300 KB of JS parsed for nothing, and typing the password used to trigger the download.
-      const loginVisible=()=>{const ls=document.getElementById('loginScreen');return !!(ls&&ls.offsetParent!==null);};
+      const loginVisible=()=>{const ls=document.getElementById('loginScreen');if(!ls)return false;const cs=getComputedStyle(ls);return cs.display!=='none'&&ls.getBoundingClientRect().height>0;};
       const afterFirstPaint=()=>{
         const start=()=>{if(loginVisible()){setTimeout(start,1500);return;}runDeferred();};
         if('requestIdleCallback' in window){requestIdleCallback(start,{timeout:2000});}
