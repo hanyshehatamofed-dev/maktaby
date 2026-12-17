@@ -8,8 +8,30 @@ const CACHE_NAME = CACHE_PREFIX + BUILD_ID;
 const CORE_ASSETS = __MAKTABY_PRECACHE__;
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
+    // Drop empty leftovers from earlier builds first so a failed install never
+    // accumulates blank maktaby-shell-* caches.
+    const existing = await caches.keys();
+    await Promise.all(existing.filter(async k => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME).map(async k => {
+      const c = await caches.open(k);
+      const entries = await c.keys();
+      if (!entries.length) await caches.delete(k);
+    }));
     const cache = await caches.open(CACHE_NAME);
-    await cache.addAll(CORE_ASSETS);
+    try {
+      await cache.addAll(CORE_ASSETS);
+    } catch (error) {
+      // One unreachable asset must not abort the whole install: cache what we can,
+      // keep the shell usable, and only fail when nothing at all was cached.
+      const results = await Promise.all(CORE_ASSETS.map(async url => {
+        try { await cache.add(url); return true; } catch (_) { return false; }
+      }));
+      const cached = results.filter(Boolean).length;
+      if (!cached) {
+        await caches.delete(CACHE_NAME);
+        throw error;
+      }
+      console.warn('MAKTABY precache partial: ' + cached + '/' + CORE_ASSETS.length);
+    }
     await self.skipWaiting();
   })());
 });
