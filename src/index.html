@@ -238,13 +238,18 @@ window.MAKTABY_ASSET_URL = builtAsset;
         return deferredPromise;
       };
       window.MAKTABY_DEFERRED_READY=runDeferred;
+      // The heavy optional bundles are only useful after login: on the login screen they were
+      // ~300 KB of JS parsed for nothing, and typing the password used to trigger the download.
+      const loginVisible=()=>{const ls=document.getElementById('loginScreen');return !!(ls&&ls.offsetParent!==null);};
       const afterFirstPaint=()=>{
-        if('requestIdleCallback' in window){requestIdleCallback(()=>runDeferred(),{timeout:2000});}
-        else setTimeout(()=>runDeferred(),700);
+        const start=()=>{if(loginVisible()){setTimeout(start,1500);return;}runDeferred();};
+        if('requestIdleCallback' in window){requestIdleCallback(start,{timeout:2000});}
+        else setTimeout(start,700);
       };
       if(document.readyState==='complete')afterFirstPaint();
       else window.addEventListener('load',afterFirstPaint,{once:true});
-      ['pointerdown','keydown'].forEach(ev=>window.addEventListener(ev,()=>runDeferred(),{once:true,passive:true,capture:true}));
+      const fromLogin=e=>{const t=e.target;return !!(t&&t.closest&&t.closest('#loginScreen'));};
+      ['pointerdown','keydown'].forEach(ev=>{const arm=()=>window.addEventListener(ev,e=>{if(fromLogin(e)){arm();return;}runDeferred();},{once:true,passive:true,capture:true});arm();});
     });
   }
   loadSupabase().then(()=>{
