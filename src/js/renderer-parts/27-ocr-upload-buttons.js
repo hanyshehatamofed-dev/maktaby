@@ -10,7 +10,9 @@
   /* مسار الذكاء الاصطناعي: اختياري، ومحتاج موافقة المستخدم لكل صورة على حدة.
      المفتاح في أسرار المشروع جوه دالة السيرفر (ocr-read)، وعمره ما بيبقى في الصفحة.
      الزرار ما بيظهرش غير بعد فحص حالة الدالة: لو مش منشورة أو مفتاحها مش مضبوط، مفيش أي صورة بتتحرك. */
-  const AI = { enabled: true, fn: 'ocr-read', label: 'Gemini', maxSide: 1400, q: 0.82 };
+  /* مقفول مؤقتًا لحد ما نأكد خطة مفتاح Gemini (مجاني = جوجل بتستخدم الصور في تحسين خدماتها).
+     إعادة الفتح = enabled: true ومراجعة PR. */
+  const AI = { enabled: false, fn: 'ocr-read', label: 'Gemini', maxSide: 1400, q: 0.82 };
   let aiState = null;
   function aiReady() { return !!(AI.enabled && AI.fn); }
   function fnClient() { return (typeof sb !== 'undefined' && sb && sb.functions) ? sb : null; }
