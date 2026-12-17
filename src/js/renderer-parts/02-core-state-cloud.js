@@ -515,7 +515,9 @@ loadCloudState=async function(){
  finally{if(__maktabyCloudRefreshInFlight===task)__maktabyCloudRefreshInFlight=null;}
 };
 
-async function refreshCloud(){try{await loadCloudState();}catch(e){console.error('refresh',e);}}
+let __mkRefreshFails=0,__mkLastGoodSync='';
+function __mkSyncStale(show){let n=document.getElementById('mkSyncStale');if(!show){if(n)n.remove();return;}if(!n){n=document.createElement('div');n.id='mkSyncStale';n.dir='rtl';n.title='اضغط لإعادة المحاولة';n.style.cssText='position:fixed;bottom:14px;left:14px;z-index:9998;background:#7c2d12;color:#fff;padding:10px 14px;border-radius:10px;box-shadow:0 6px 20px #0003;font:13px Tahoma,Arial;max-width:330px;line-height:1.7;cursor:pointer';n.addEventListener('click',()=>{try{refreshCloud();}catch(e){}});document.body.appendChild(n);}n.textContent='تعذر تحديث البيانات من السحابة. المعروض آخر نسخة ناجحة'+(__mkLastGoodSync?' ('+__mkLastGoodSync+')':'')+' — اضغط للمحاولة.';}
+async function refreshCloud(){try{await loadCloudState();__mkRefreshFails=0;__mkLastGoodSync=new Date().toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'});__mkSyncStale(false);}catch(e){__mkRefreshFails++;console.error('refresh',e);if(__mkRefreshFails>=2)__mkSyncStale(true);}}
 
 function exportBackup(){if(!isAdmin()){alert('النسخة الاحتياطية متاحة للمدير فقط.');return;}const blob=new Blob([JSON.stringify(db,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='MAKTABY_LAW_OFFICE_V9_BACKUP_'+today()+'.json';a.click();URL.revokeObjectURL(a.href)}
 function importOfficeData(ev){
@@ -836,6 +838,5 @@ document.addEventListener('click',function(e){
     if(app)app.innerHTML='<div class="notice">تعذر فتح صفحة الأتعاب: '+esc(String(err&&err.message||err))+'</div>';
   }
 },true);
-
 
 
