@@ -28,4 +28,9 @@ if (builtChanged && !partsChanged) {
   console.error('Edit the parts, then run: node scripts/renderer-parts.mjs assemble');
   process.exit(1);
 }
+if (partsChanged && !builtChanged) {
+  console.error('renderer-drift-guard: a part changed but src/js/renderer.js was not rebuilt in the same commit.');
+  console.error('Run: node scripts/renderer-parts.mjs assemble, then commit the built file with the part.');
+  process.exit(1);
+}
 console.log(`renderer-drift-guard: ok (built=${builtChanged ? 'changed' : 'untouched'}, parts=${partsChanged ? 'changed' : 'untouched'})`);
