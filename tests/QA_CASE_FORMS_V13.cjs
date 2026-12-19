@@ -21,10 +21,14 @@ const check = (name, fn) => {
 check('module file exists', () => fs.existsSync(modulePath));
 check('version 13.0.0 in page meta', () => html.includes('<meta name="maktaby-version" content="13.0.0"/>'));
 check('module sets MAKTABY_PRO_VERSION to 13.0.0', () => source.includes("var VERSION = '13.0.0'") && source.includes("window.MAKTABY_PRO_VERSION = VERSION"));
-check('module is loaded in the boot chain after renderer', () => {
+// The case forms bundle is no longer its own loadScript line: it sits in deferredChain, which
+// runs only after the app is interactive (loginVisible() false). The invariant that matters is
+// that the forms bundle can never be fetched before the renderer it extends.
+check('case forms load after the renderer, through the post-login deferred chain', () => {
   const iRenderer = html.indexOf("loadScript('js/renderer.js')");
-  const iForms = html.indexOf("loadScript('js/maktaby-case-forms.js')");
-  return iRenderer > -1 && iForms > iRenderer;
+  const iFormsEntry = html.indexOf("['js/maktaby-case-forms.js'");
+  const iDeferredRunsAfterLogin = html.indexOf('if(loginVisible()){setTimeout(start,1500);return;}runDeferred();');
+  return iRenderer > -1 && iFormsEntry > iRenderer && iDeferredRunsAfterLogin > iFormsEntry;
 });
 check('buttons mount in the same case-detail actions area as the document bundle', () => source.includes("document.querySelector('#app .v109-detail-actions')"));
 check('no database writes (no supabase table calls)', () => !/\.from\s*\(\s*['"]/.test(source) && !source.includes('sb.from'));
