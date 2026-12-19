@@ -7,7 +7,7 @@ const css=fs.readFileSync(path.join(root,'css/case-timeline.css'),'utf8');
 const appCss=fs.readFileSync(path.join(root,'css/app.css'),'utf8');
 const sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
 let passed=0,total=0;function check(name,fn){total++;let ok=false;try{ok=!!fn()}catch(e){}if(ok)passed++;console.log((ok?'PASS ':'FAIL ')+name)}
-check('product version remains 10.13.0',()=>html.includes('10.13.0'));
+check('product version remains 13.0.0',()=>html.includes('13.0.0'));
 check('timeline module is lazy-loaded from the current index',()=>html.includes('js/maktaby-case-timeline.js')&&html.includes('css/case-timeline.css'));
 check('timeline entry point exists for active and archived cases',()=>renderer.includes('openCaseTimeline109(${selectedIndex})')&&renderer.includes('openCaseTimeline109(${i},true)'));
 check('timeline still renders announcements, session history, documents, tasks, judgment and execution',()=>['announcementRows','c.history','sessionDocuments','clientDocuments','taskRows','judgmentSessionDate','executionDate'].every(x=>timeline.includes(x)));
@@ -28,4 +28,3 @@ check('reference layout places selected case details below the internally scroll
 check('compact list shows core fields without oversized inline editors',()=>renderer.includes('v109-table-panel')&&renderer.includes('الموكل / الخصم')&&renderer.includes('تاريخ الجلسة')&&!renderer.includes('session-transfer-first'));
 check('selected case detail preserves decision, adjournment and rollover fields',()=>renderer.includes('decision_${selectedIndex}')&&renderer.includes('reason_${selectedIndex}')&&renderer.includes('next_${selectedIndex}')&&renderer.includes('saveSessionUpdate(${selectedIndex})'));
 console.log(JSON.stringify({passed,total},null,2));if(passed!==total)process.exit(1);
-
