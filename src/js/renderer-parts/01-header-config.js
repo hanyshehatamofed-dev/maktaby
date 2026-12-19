@@ -3,7 +3,7 @@
  * Node/Electron APIs are intentionally unavailable in this file.
  */
 
-window.MAKTABY_PRO_VERSION='10.13.0';
+window.MAKTABY_PRO_VERSION='13.0.0';
 window.MAKTABY_BUILD_ID='MAKTABY_PRO_10_WINDOWS_PARITY_20261112_R1';
 
 /* ===== Legacy UI segment 01 (preserved order) ===== */
@@ -47,4 +47,3 @@ window.sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{au
 const $=s=>document.querySelector(s), today=()=>new Date().toISOString().slice(0,10), plus=n=>{let d=new Date();d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)};
 // Coalesce rapid search keystrokes into one render; keeps the active input responsive.
 function scheduleSearchRender(){clearTimeout(window.__maktabySearchRenderTimer);const targetPage=page;window.__maktabySearchRenderTimer=setTimeout(()=>{if(page===targetPage)render();},180);}
-
