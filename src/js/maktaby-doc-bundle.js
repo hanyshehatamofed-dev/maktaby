@@ -472,7 +472,7 @@
         }).observe(app, { childList: true, subtree: true });
       }
     } catch (e) {}
-    try { window.MAKTABY_PRO_VERSION = '12.0.0'; } catch (e) {}
+    try { window.MAKTABY_PRO_VERSION = '13.0.0'; } catch (e) {}
     mount();
   }
 
