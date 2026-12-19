@@ -238,5 +238,7 @@
  // Ensure legacy fee nav continues to work and payroll remains accessible after rerenders.
  // Hide any old agenda navigation if one was injected; never delete its historical data.
  document.querySelectorAll('#nav [data-page="agenda"],#nav [data-page="calendar"]').forEach(x=>x.remove());
+ // This bundle now loads after login instead of inside the boot renderer, so put the payroll
+ // entry in the nav as soon as the module arrives instead of waiting for the next render.
+ try{addPayrollNav();}catch(e){console.warn('[MAKTABY payroll]',e);}
 })();
-

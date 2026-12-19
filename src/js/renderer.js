@@ -3,7 +3,7 @@
  * Node/Electron APIs are intentionally unavailable in this file.
  */
 
-window.MAKTABY_PRO_VERSION='10.13.0';
+window.MAKTABY_PRO_VERSION='13.0.0';
 window.MAKTABY_BUILD_ID='MAKTABY_PRO_10_WINDOWS_PARITY_20261112_R1';
 
 /* ===== Legacy UI segment 01 (preserved order) ===== */
@@ -47,7 +47,6 @@ window.sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,{au
 const $=s=>document.querySelector(s), today=()=>new Date().toISOString().slice(0,10), plus=n=>{let d=new Date();d.setDate(d.getDate()+n);return d.toISOString().slice(0,10)};
 // Coalesce rapid search keystrokes into one render; keeps the active input responsive.
 function scheduleSearchRender(){clearTimeout(window.__maktabySearchRenderTimer);const targetPage=page;window.__maktabySearchRenderTimer=setTimeout(()=>{if(page===targetPage)render();},180);}
-
 /* MAKTABY compute worker: isolated, pure calculations only. All DOM, auth, and writes stay on Main Thread. */
 (function(){
  const pending=new Map();let worker=null,seq=0,disabled=false;
@@ -114,8 +113,68 @@ async function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify(db));rende
   alert('رفض الخادم حفظ هذا التعديل، فأعدنا القيمة على الشاشة كما كانت قبله. السبب: '+mkMsg);
  }else{setCloudStatus('تعذر المزامنة: '+mkMsg);console.error(e);alert('تم الحفظ محليًا، لكن تعذرت المزامنة مع الإنترنت: '+mkMsg);}}}
 function setCloudStatus(t){let el=document.getElementById('cloudStatus');if(el)el.textContent=t;}
-function sharedPayload(){return {clients:db.clients||[],cases:db.cases||[],announcements:db.announcements||[],tasks:db.tasks||[],taskArchive:db.taskArchive||[],achievements:db.achievements||[],announcementArchive:db.announcementArchive||[],caseArchive:db.caseArchive||[],clientArchive:db.clientArchive||[],poaArchive:db.poaArchive||[],enumerations:db.enumerations||[],meta:db.meta||{},powerOfAttorneys:db.powerOfAttorneys||[],appealRules:db.appealRules||[],appealCalculations:db.appealCalculations||[],legalHolidays:db.legalHolidays||[]};}
-function employeePayload(){return {clients:(db.clients||[]).map(c=>({name:c.name,phone:c.phone||'',phone2:c.phone2||'',powerOfAttorneyNo:c.powerOfAttorneyNo||'',subject:c.subject||'',fees:'',notes:c.notes||''})),cases:(db.cases||[]).filter(c=>!c.archived).map(c=>({...c,caseId:c.caseId||c.id,result:c.result||c.decision||'',history:Array.isArray(c.history)?c.history:[]})),announcements:(db.announcements||[]).filter(a=>!a.archived).map(a=>({client:a.client,number:a.number,court:a.court,bailiff:a.bailiff,deliveryDate:a.deliveryDate,receivedDate:'',status:a.status||'قيد الإعلان',kind:a.kind,session:a.session})),tasks:db.tasks||[],taskArchive:db.taskArchive||[],achievements:db.achievements||[],enumerations:db.enumerations||[],meta:db.meta||{},powerOfAttorneys:db.powerOfAttorneys||[],appealRules:db.appealRules||[],appealCalculations:db.appealCalculations||[],legalHolidays:db.legalHolidays||[]};}
+/* ---- Speed layer (v14): cheap freshness probe + financial change tracking ----
+   Polling used to download the whole office state on every cycle. These helpers
+   read only revision tokens and row counts, and remember them after every
+   accepted load/save, so a poll costs a few KB instead of the full state. */
+let __mkSyncMarkers=null,__mkMarkerSkips=0;
+const __mkMarkerSignature=(m)=>m?[m.office||'',m.employee||'',m.financial||'',m.expenses??'',m.documents??'',m.approvals??''].join('|'):null;
+function __mkRememberMarkers(m){if(m)__mkSyncMarkers=m;}
+function __mkTouchMarkers(partial){if(!__mkSyncMarkers||!partial)return;for(const k in partial){const v=partial[k];if(v!==undefined&&v!==null)__mkSyncMarkers[k]=v;}}
+async function mkFetchSyncMarkers(){
+ if(!currentUser)return null;
+ const staffOnly=currentUser.role==='employee';
+ try{
+  const requests=[];
+  if(!staffOnly)requests.push(sb.from('office_shared_state').select('updated_at').eq('id','main').maybeSingle());
+  requests.push(sb.from('employee_shared_state').select('updated_at').eq('id','main').maybeSingle());
+  let expensesQuery=sb.from('expenses').select('id',{count:'exact',head:true});
+  if(staffOnly)expensesQuery=expensesQuery.eq('employee_id',currentUser.id);
+  requests.push(expensesQuery);
+  requests.push(sb.from('client_documents').select('id',{count:'exact',head:true}));
+  if(!staffOnly)requests.push(sb.from('approval_requests').select('id',{count:'exact',head:true}));
+  if(isAdmin())requests.push(sb.from('office_financial_state').select('updated_at').eq('id','main').maybeSingle());
+  const results=await Promise.all(requests);
+  if(results.some(r=>r&&r.error))return null;
+  const at=i=>{const r=results[i];return r&&r.data?String(r.data.updated_at||''):'';};
+  const count=i=>{const r=results[i];return r?r.count:null;};
+  if(staffOnly)return {office:'',employee:at(0),financial:'',expenses:count(1),documents:count(2),approvals:null};
+  return {office:at(0),employee:at(1),financial:isAdmin()?at(5):'',expenses:count(2),documents:count(3),approvals:count(4)};
+ }catch(_){return null;}
+}
+async function mkStateIsStale(){
+ const fresh=await mkFetchSyncMarkers();
+ if(!fresh)return true;
+ if(!__mkSyncMarkers){__mkRememberMarkers(fresh);return false;}
+ if(__mkMarkerSignature(fresh)!==__mkMarkerSignature(__mkSyncMarkers)){__mkMarkerSkips=0;return true;}
+ __mkMarkerSkips++;
+ if(__mkMarkerSkips>=20){__mkMarkerSkips=0;return true;}
+ return false;
+}
+/* ---- Financial change tracking: the ledger is re-read and re-uploaded only
+   when its own rows changed, so an ordinary save no longer pays for it. ---- */
+const __mkFinancialKeys=['transactions','companyCustodies','companyCustodyTransactions','companyCustodyArchive','clientFeeAgreements','clientFeePayments','manualFeeExpenses','payrollSettings','payrollEntries','fixedCommitments'];
+let __mkFinancialFingerprint=null;
+function __mkFinancialSnapshot(){try{return JSON.stringify(__mkFinancialKeys.map(k=>db[k]||null));}catch(_){return null;}}
+function __mkRememberFinancialFingerprint(){__mkFinancialFingerprint=__mkFinancialSnapshot();}
+function __mkFinancialIsDirty(){const now=__mkFinancialSnapshot();return !__mkFinancialFingerprint||now!==__mkFinancialFingerprint;}
+// V18 save guards: a section that was never loaded from the server must never be
+// written back. A delta save can safely omit it; sending [] through the full save
+// would wipe the server copy.
+function __mkIsSectionLoaded(k){const u=db&&db.__unloadedSections;if(!Array.isArray(u))return true;return u.indexOf(k)<0;}
+function __mkLoadedOnly(payload){const out={};for(const k in payload){if(__mkIsSectionLoaded(k))out[k]=payload[k];}return out;}
+function __mkExcludedSections(payload,snapshot){if(!snapshot)return [];return Object.keys(snapshot).filter(k=>payload[k]===undefined&&snapshot[k]!==undefined&&snapshot[k]!=='[]'&&snapshot[k]!=='{}');}
+function __mkHasUnloadedSections(){const u=db&&db.__unloadedSections;return Array.isArray(u)&&u.length>0;}
+// Preview guard: branch previews share the production database, so a preview must never write.
+// Only the production host may save; every *.pages.dev branch host is read-only.
+function __mkIsPreviewHost(){try{const h=String(location.hostname||'').toLowerCase();if(!h)return false;if(h==='maktaby.pages.dev')return false;return /\.pages\.dev$/.test(h);}catch(_){return false;}}
+function __mkPreviewBlockedNotice(){try{let el=document.getElementById('__mkPreviewBanner');if(!el){el=document.createElement('div');el.id='__mkPreviewBanner';el.dir='rtl';el.style.cssText='position:fixed;bottom:0;left:0;right:0;z-index:100000;background:#7a1f1f;color:#fff;padding:6px 12px;font-size:12.5px;line-height:1.5;font-weight:600;text-align:center;font-family:inherit;pointer-events:none';document.body.appendChild(el);}el.textContent='نسخة معاينة: الحفظ متوقف لحماية بيانات المكتب. البيانات هنا للفرجة والقياس بس — استخدم نسخة الإنتاج للحفظ.';clearTimeout(window.__mkPreviewBannerT);window.__mkPreviewBannerT=setTimeout(function(){try{el.remove();}catch(_){}} ,7000);}catch(_){}}
+function __mkShowBootLoading(){try{if(window.__mkStateLoaded)return;if(document.getElementById('__mkBootOverlay'))return;const o=document.createElement('div');o.id='__mkBootOverlay';o.dir='rtl';o.style.cssText='position:fixed;inset:0;z-index:99999;background:#f2f5f9;display:flex;align-items:center;justify-content:center;font-family:inherit';o.innerHTML='<style>@keyframes __mkSpin{to{transform:rotate(360deg)}}</style><div style="background:#fff;border-radius:18px;padding:30px 34px;box-shadow:0 12px 34px rgba(15,32,60,.14);text-align:center;max-width:440px"><div style="width:46px;height:46px;margin:0 auto 16px;border:4px solid #e6eaf1;border-top-color:#c9a227;border-radius:50%;animation:__mkSpin 1s linear infinite"></div><div style="font-size:19px;font-weight:800;color:#12243d">جارٍ تحميل بيانات المكتب...</div><div id="__mkBootHint" style="font-size:13px;color:#5b6b82;margin-top:10px">لحظات ويظهر كل حاجة.</div><button id="__mkBootRetry" style="display:none;margin-top:16px;padding:11px 22px;border:0;border-radius:10px;background:#c9a227;color:#fff;font-weight:800;cursor:pointer;font-family:inherit">إعادة المحاولة</button></div>';document.body.appendChild(o);window.__mkBootTimer=setTimeout(function(){try{const h=document.getElementById('__mkBootHint');const b=document.getElementById('__mkBootRetry');if(h)h.textContent='التحميل بياخد وقت أطول من المعتاد. اتأكد من الاتصال وجرب تاني.';if(b){b.style.display='inline-block';b.onclick=function(){location.reload();};}}catch(_){}} ,20000);}catch(_){}}
+function __mkHideBootLoading(){try{clearTimeout(window.__mkBootTimer);const o=document.getElementById('__mkBootOverlay');if(o)o.remove();}catch(_){}}
+function __mkBootLoadingFailed(){try{clearTimeout(window.__mkBootTimer);const o=document.getElementById('__mkBootOverlay');if(!o)return;const h=document.getElementById('__mkBootHint');const b=document.getElementById('__mkBootRetry');if(h)h.textContent='تعذر تحميل بيانات المكتب. اتأكد من الاتصال وجرب تاني.';if(b){b.style.display='inline-block';b.onclick=function(){location.reload();};}}catch(_){}}
+function __mkReloadNeededError(){return new Error('RELOAD_NEEDED: بعض الأقسام لسه ما اتحمّلتش على الجهاز. أعد تحميل البيانات قبل الحفظ عشان ما نمسحش حاجة.');}
+function sharedPayload(){return __mkLoadedOnly({clients:db.clients||[],cases:db.cases||[],announcements:db.announcements||[],tasks:db.tasks||[],taskArchive:db.taskArchive||[],achievements:db.achievements||[],announcementArchive:db.announcementArchive||[],caseArchive:db.caseArchive||[],clientArchive:db.clientArchive||[],poaArchive:db.poaArchive||[],enumerations:db.enumerations||[],meta:db.meta||{},powerOfAttorneys:db.powerOfAttorneys||[],appealRules:db.appealRules||[],appealCalculations:db.appealCalculations||[],legalHolidays:db.legalHolidays||[]});}
+function employeePayload(){return __mkLoadedOnly({clients:(db.clients||[]).map(c=>({name:c.name,phone:c.phone||'',phone2:c.phone2||'',powerOfAttorneyNo:c.powerOfAttorneyNo||'',subject:c.subject||'',fees:'',notes:c.notes||''})),cases:(db.cases||[]).filter(c=>!c.archived).map(c=>({...c,caseId:c.caseId||c.id,result:c.result||c.decision||'',history:Array.isArray(c.history)?c.history:[]})),announcements:(db.announcements||[]).filter(a=>!a.archived).map(a=>({client:a.client,number:a.number,court:a.court,bailiff:a.bailiff,deliveryDate:a.deliveryDate,receivedDate:'',status:a.status||'قيد الإعلان',kind:a.kind,session:a.session})),tasks:db.tasks||[],taskArchive:db.taskArchive||[],achievements:db.achievements||[],enumerations:db.enumerations||[],meta:db.meta||{},powerOfAttorneys:db.powerOfAttorneys||[],appealRules:db.appealRules||[],appealCalculations:db.appealCalculations||[],legalHolidays:db.legalHolidays||[]});}
 // V9.5.0: Preserve financial rows and honor local updates/tombstones across cloud merges.
 function financialRowFingerprint(row){
  if(row&&row.id!==undefined&&row.id!==null&&String(row.id)!=='')return 'id:'+String(row.id);
@@ -194,7 +253,7 @@ function __mkTrimState(v){
 function __mkPayloadStamp(o){const t=JSON.stringify(o);let h=0;for(let i=0;i<t.length;i+=97){h=(h*31+t.charCodeAt(i))|0;}return t.length+':'+h;}
 let __mkLastEmployeeStamp=null;
 let __mkServerSnapshot=null;
-function __mkSnapshotOf(p){const o={};for(const k in p){if(p[k]===undefined||p[k]===null)continue;o[k]=JSON.stringify(p[k]);}return o;}
+function __mkSnapshotOf(p){const o={};for(const k in p){if(p[k]===undefined||p[k]===null)continue;o[k]=JSON.stringify(__mkTrimState(p[k]));}return o;}
 function __mkRememberServerState(sec,sharedVal,employeeVal){
  __mkServerSnapshot=__mkServerSnapshot||{};
  if(sharedVal!==undefined){__mkServerSnapshot.shared=__mkServerSnapshot.shared||{};__mkServerSnapshot.shared[sec]=JSON.stringify(sharedVal);}
@@ -205,7 +264,7 @@ async function __mkSaveDelta(shared,employee){
  const prev=__mkServerSnapshot||{};
  const sh=shared?__mkChangedSections(prev.shared,shared):[];
  const em=employee?__mkChangedSections(prev.employee,employee):[];
- if(!sh.length&&!em.length){window.__mkSelfSaveAt=Date.now();return {};}
+ if(!sh.length&&!em.length){window.__mkSelfSaveAt=Date.now();__mkTouchMarkers({office:cloudStateVersions.office_shared_state,employee:cloudStateVersions.employee_shared_state,financial:cloudStateVersions.office_financial_state});return {};}
  const secs=[...new Set([...sh.map(x=>x[0]),...em.map(x=>x[0])])];
  if(secs.length>6)return null;
  let v={};
@@ -218,15 +277,29 @@ async function __mkSaveDelta(shared,employee){
   if(b&&v.employee_shared_state_updated_at)cloudStateVersions.employee_shared_state=v.employee_shared_state_updated_at;
   __mkRememberServerState(sec,a?a[1]:undefined,b?b[1]:undefined);
  }
- window.__mkSelfSaveAt=Date.now();
+ window.__mkSelfSaveAt=Date.now();__mkTouchMarkers({office:cloudStateVersions.office_shared_state,employee:cloudStateVersions.employee_shared_state,financial:cloudStateVersions.office_financial_state});
  return v;
 }
-async function callAtomicStateSave({shared=null,employee=null,financial=null}={}){
+// Stability: one state write at a time. Two saves overlapping on the same rows race
+// each other (9 Dec: a 3.7 s full upload was still running when a delta save started).
+// Later callers now wait their turn instead of sending a stale revision.
+let __mkSaveQueueTail=Promise.resolve();
+function callAtomicStateSave(args){
+ const run=()=>__mkCallAtomicStateSaveNow(args||{});
+ const next=__mkSaveQueueTail.then(run,run);
+ __mkSaveQueueTail=next.then(()=>undefined,()=>undefined);
+ return next;
+}
+async function __mkCallAtomicStateSaveNow({shared=null,employee=null,financial=null}={}){
  if(financial!==null&&!isAdmin())throw new Error('حفظ السجل المالي متاح للمدير فقط.');
+ if(__mkIsPreviewHost()){__mkPreviewBlockedNotice();throw new Error('PREVIEW_READONLY: انت على نسخة معاينة — الحفظ متوقف لحماية بيانات المكتب.');}
  if(financial===null&&shared!==null&&employee!==null){
-  try{const dv=await __mkSaveDelta(shared,employee);if(dv)return dv;}
+  try{const dv=await __mkSaveDelta(__mkLoadedOnly(shared),__mkLoadedOnly(employee));if(dv)return dv;}
   catch(e){const dm=String((e&&(e.message||e.details))||e||'');if(/MAKTABY_CONFLICT|40001|revision conflict/i.test(dm))throw stateConflictError();}
  }
+ const __mkExcludedShared=shared?__mkExcludedSections(shared,(__mkServerSnapshot||{}).shared):[];
+ const __mkExcludedEmployee=employee?__mkExcludedSections(employee,(__mkServerSnapshot||{}).employee):[];
+ if(__mkHasUnloadedSections()||__mkExcludedShared.length||__mkExcludedEmployee.length)throw __mkReloadNeededError();
  if(shared!==null)shared=__mkTrimState(shared);
  if(employee!==null){employee=__mkTrimState(employee);const st=__mkPayloadStamp(employee);if(st===__mkLastEmployeeStamp)employee=null;else __mkLastEmployeeStamp=st;}
  const result=await sb.rpc('maktaby_save_state_atomic',{
@@ -248,7 +321,7 @@ async function callAtomicStateSave({shared=null,employee=null,financial=null}={}
  if(financial!==null&&Object.prototype.hasOwnProperty.call(v,'office_financial_state_updated_at'))cloudStateVersions.office_financial_state=v.office_financial_state_updated_at;
  if(shared!==null){__mkServerSnapshot=__mkServerSnapshot||{};__mkServerSnapshot.shared=__mkSnapshotOf(shared);}
  if(employee!==null){__mkServerSnapshot=__mkServerSnapshot||{};__mkServerSnapshot.employee=__mkSnapshotOf(employee);}
- window.__mkSelfSaveAt=Date.now();
+ window.__mkSelfSaveAt=Date.now();__mkTouchMarkers({office:cloudStateVersions.office_shared_state,employee:cloudStateVersions.employee_shared_state,financial:cloudStateVersions.office_financial_state});
  return v;
 }
 async function persistFinancialStateAtomic(localState,errorPrefix='تعذر حفظ الحسابات'){
@@ -263,6 +336,7 @@ async function persistFinancialStateAtomic(localState,errorPrefix='تعذر حف
  await callAtomicStateSave({financial:payload});
  Object.assign(db,merged);
  localStorage.setItem(STORAGE_KEY,JSON.stringify(db));
+ __mkRememberFinancialFingerprint();
  return merged;
 }
 async function saveCloudState({persistLocal=true}={}){
@@ -270,7 +344,8 @@ async function saveCloudState({persistLocal=true}={}){
  // Only the admin may read/merge/write the financial state. Office managers
  // save shared + employee state without sending a financial payload to the RPC.
  let merged=null, financialPayload=null;
- if(isAdmin()){
+ // Speed: the ledger is read, merged and re-uploaded only when its own rows changed.
+ if(isAdmin()&&__mkFinancialIsDirty()){
    const current=await sb.from('office_financial_state').select('data,updated_at').eq('id','main').maybeSingle();
    if(current.error)throw new Error('تعذر قراءة الحسابات السحابية قبل الحفظ؛ أوقفنا الحفظ لحماية البيانات: '+current.error.message);
    if((current.data?.updated_at??null)!==cloudStateVersions.office_financial_state)throw stateConflictError();
@@ -280,11 +355,46 @@ async function saveCloudState({persistLocal=true}={}){
  }
  await callAtomicStateSave({shared:sharedPayload(),employee:employeePayload(),financial:financialPayload});
  if(merged)Object.assign(db,merged);
+ __mkRememberFinancialFingerprint();
  // save() already persisted the exact local snapshot before the network request.
  // Avoid a second synchronous full-database stringify/write on the common save path.
  if(persistLocal)localStorage.setItem(STORAGE_KEY,JSON.stringify(db));
 }
 let __mkOpSaveRunning=null,__mkOpSaveAgain=false,__mkOpRetryTimer=null,__mkOpRetryCount=0;
+// A new task lands in its court folder, and only the first folder is open by default,
+// so the row used to be invisible right after saving until the user opened that folder.
+// Open the folder of the task just added, scroll to its row and flash it briefly.
+function __mkRevealNewTask(){
+ const wantId=String(window.__mkFocusTaskId||'');window.__mkFocusTaskId=null;
+ const want=String(window.__mkFocusTask||'');window.__mkFocusTask=null;
+ if(!want&&!wantId)return;
+ const app=document.getElementById('app');if(!app)return;
+ let row=null;
+ // The inline task editors (24-task-inline-edit.js) replace the row text with inputs and
+ // selects, so the old text-node search can no longer find a saved task. The row carries
+ // its task id instead, which survives the inline editors.
+ if(wantId){
+  const safe=window.CSS&&CSS.escape?CSS.escape(wantId):wantId.replace(/["\\]/g,'\\$&');
+  row=app.querySelector('tr[data-task-id="'+safe+'"]');
+ }
+ if(!row&&want){
+  const it=document.createTreeWalker(app,NodeFilter.SHOW_TEXT);let n;
+  while((n=it.nextNode())){
+   if(!n.nodeValue||n.nodeValue.indexOf(want)<0)continue;
+   row=n.parentElement&&n.parentElement.closest?n.parentElement.closest('tr'):null;
+   if(row)break;
+  }
+ }
+ if(!row)return;
+ const folder=row.closest?row.closest('details.task-folder'):null;
+ if(folder&&!folder.open)folder.open=true;
+ const inView=()=>{const r=row.getBoundingClientRect();return r.top>=60&&r.bottom<=window.innerHeight-20;};
+ if(!inView()){try{row.scrollIntoView({block:'center'});}catch(_){try{row.scrollIntoView();}catch(__){}}}
+ if(!inView()){try{const r=row.getBoundingClientRect();const target=Math.max(0,window.scrollY+r.top-Math.max(90,(window.innerHeight-r.height)/2));window.scrollTo(0,target);}catch(_){}}
+ row.style.transition='background-color .5s';
+ row.style.backgroundColor='#fff3c4';
+ setTimeout(()=>{try{row.style.backgroundColor='';}catch(_){}} ,1800);
+}
 function saveOperationalStateQueued(){
  if(__mkOpSaveRunning){__mkOpSaveAgain=true;return __mkOpSaveRunning;}
  __mkOpSaveRunning=(async()=>{try{do{__mkOpSaveAgain=false;await saveOperationalStateV10();}while(__mkOpSaveAgain);}finally{__mkOpSaveRunning=null;}})();
@@ -336,17 +446,11 @@ async function loadCloudState(){
  const editingIsActive=()=>modalIsOpen()||sessionEditorIsActive()||!!window.__maktabySessionWriteInProgress;
  if(editingIsActive()){window.__maktabyCloudRefreshPending=true;return;}
  const stateTable=currentUser.role==='employee'?'employee_shared_state':'office_shared_state';
- const {data:shared,error}=await sb.from(stateTable).select('data,updated_at').eq('id','main').maybeSingle();
- if(error)throw error;
- const loadedSharedVersion=shared?.updated_at??null;
- const loadedOfficeSharedVersion=stateTable==='office_shared_state'?loadedSharedVersion:cloudStateVersions.office_shared_state;
- const loadedEmployeeSharedVersion=stateTable==='employee_shared_state'?loadedSharedVersion:cloudStateVersions.employee_shared_state;
+ const stateRequest=sb.from(stateTable).select('data,updated_at').eq('id','main').maybeSingle();
+ // Speed fix (V16.1): fire the state read together with every independent resource read
+ // instead of waiting for the state row first. The state row is the slowest call (~600-800ms),
+ // so the old order added a whole extra round-trip to every refresh.
  let financial=null, expenses=[], walletTransactions=[], clientDocuments=[], employees=null, approvalRequests=null, initializeCloudState=false;
- if(!shared){
-   if(canManageOffice()){
-     initializeCloudState=!modalIsOpen()&&confirm('لا توجد بيانات سابقة على السحابة. هل تريد رفع بيانات نسخة V3 الموجودة على هذا الجهاز لأول مرة؟');
-   }else{throw new Error('لم يرفع المدير بيانات المكتب بعد.');}
- }
  // Fetch independent cloud resources concurrently. The old sequence waited for
  // each Supabase round-trip before starting the next one, making every refresh
  // feel like a chain of loading pauses. No writes or merge rules are changed.
@@ -372,7 +476,18 @@ async function loadCloudState(){
      requests.push(sb.from('office_financial_state').select('data,updated_at').eq('id','main').maybeSingle());
    }
  }
- const results=await Promise.all(requests);
+ const stateResultAndResults=await Promise.all([stateRequest,Promise.all(requests)]);
+ const stateResult=stateResultAndResults[0], results=stateResultAndResults[1];
+ if(stateResult.error)throw stateResult.error;
+ const shared=stateResult.data;
+ const loadedSharedVersion=shared?.updated_at??null;
+ const loadedOfficeSharedVersion=stateTable==='office_shared_state'?loadedSharedVersion:cloudStateVersions.office_shared_state;
+ const loadedEmployeeSharedVersion=stateTable==='employee_shared_state'?loadedSharedVersion:cloudStateVersions.employee_shared_state;
+ if(!shared){
+   if(canManageOffice()){
+     initializeCloudState=!modalIsOpen()&&confirm('لا توجد بيانات سابقة على السحابة. هل تريد رفع بيانات نسخة V3 الموجودة على هذا الجهاز لأول مرة؟');
+   }else{throw new Error('لم يرفع المدير بيانات المكتب بعد.');}
+ }
  const labels=['expenses','wallet transactions','client documents','profiles','approval requests','employee state version','financial state'];
  results.forEach((r,i)=>{if(r.error)throw new Error('تعذر تحميل '+(labels[i]||'بيانات السحابة')+': '+r.error.message);});
  expenses=results[indexes.expenses].data||[];
@@ -396,9 +511,10 @@ async function loadCloudState(){
  cloudStateVersions.office_shared_state=loadedOfficeSharedVersion;
  cloudStateVersions.employee_shared_state=canManageOffice()?loadedEmployeeVersion:loadedEmployeeSharedVersion;
  if(isAdmin())cloudStateVersions.office_financial_state=loadedFinancialVersion;
- if(initializeCloudState)await saveCloudState();
+ if(initializeCloudState&&!__mkIsPreviewHost())await saveCloudState();
  if(shared){
    const d=shared.data||{};
+   db.__unloadedSections=[];
    if((!Array.isArray(d.taskArchive)&&(db.taskArchive||[]).length)||(!Array.isArray(d.achievements)&&(db.achievements||[]).length))__maktabyTaskArchiveMigrationPending=true;
    db.clients=d.clients||[];db.clients.forEach(c=>{c.fees=c.fees||''});if(currentUser&&currentUser.role==='employee')db.clients.forEach(c=>{c.fees=''});
    db.cases=(d.cases||[]).map((c,i)=>({...c,caseId:c.caseId||c.id||('legacy-case-'+encodeURIComponent([c.client||'',c.number||'',c.court||'',c.date||''].join('|')).slice(0,140)),result:c.result||c.decision||'',history:Array.isArray(c.history)?c.history:[]}));db.announcements=d.announcements||[];db.tasks=Array.isArray(d.tasks)?d.tasks:[];db.tasks.forEach(ensureTaskIdentityV10);
@@ -428,13 +544,24 @@ async function loadCloudState(){
    db.employees=employees||[];db.approvalRequests=approvalRequests||[];
    knownPendingApprovalIds=new Set(db.approvalRequests.filter(x=>x.status==='pending').map(x=>x.id));
  }else{db.employees=db.employees||[];db.approvalRequests=[];}
+ // What the cloud holds right now, captured before this boot applies any local
+ // recovery change. Without this baseline the first save after opening has nothing to
+ // diff against and falls back to the full upload (~1.08 MB, ~3.7 s measured).
+ let __mkBootServerBaseline=null;
+ try{__mkBootServerBaseline={shared:__mkSnapshotOf(sharedPayload()),employee:__mkSnapshotOf(employeePayload())};}catch(_){__mkBootServerBaseline=null;}
  const overdueTasksChanged=syncOverdueSessionDecisionTasksV10();
  localStorage.setItem(STORAGE_KEY,JSON.stringify(db));
  mkMarkGoodSnapshot();
  if((overdueTasksChanged||__maktabyTaskArchiveMigrationPending)&&canManageOffice()){
+   if(__mkBootServerBaseline){__mkServerSnapshot=__mkBootServerBaseline;__mkBootServerBaseline=null;}
    try{await saveOperationalStateV10();__maktabyTaskArchiveMigrationPending=false;setCloudStatus(overdueTasksChanged?'تم إنشاء مهام الجلسات المنتهية ومزامنتها':'تمت مزامنة أرشيف المهام والإنجازات');}
    catch(syncErr){setCloudStatus('بيانات المهام محفوظة محليًا — المزامنة معلقة');console.warn('[MAKTABY overdue session tasks/archive migration]',syncErr);}
  }
+ // Speed layer: remember what the server holds so the next poll can be a cheap
+ // revision check and the next save can send only the sections that changed.
+ __mkRememberFinancialFingerprint();
+ try{__mkServerSnapshot={shared:__mkSnapshotOf(sharedPayload()),employee:__mkSnapshotOf(employeePayload())};}catch(_){__mkServerSnapshot=null;}
+ try{__mkRememberMarkers(await mkFetchSyncMarkers());}catch(_){}
  render();
 }
 // Performance hardening: collapse overlapping full refreshes into one in-flight
@@ -443,12 +570,17 @@ let __maktabyCloudRefreshInFlight=null;
 const __maktabyLoadCloudStateOriginal=loadCloudState;
 loadCloudState=async function(){
  if(__maktabyCloudRefreshInFlight)return __maktabyCloudRefreshInFlight;
+ __mkShowBootLoading();
  const task=Promise.resolve().then(()=>__maktabyLoadCloudStateOriginal());
  __maktabyCloudRefreshInFlight=task;
- try{return await task;}finally{if(__maktabyCloudRefreshInFlight===task)__maktabyCloudRefreshInFlight=null;}
+ try{const r=await task;window.__mkStateLoaded=true;__mkHideBootLoading();return r;}
+ catch(e){__mkBootLoadingFailed();throw e;}
+ finally{if(__maktabyCloudRefreshInFlight===task)__maktabyCloudRefreshInFlight=null;}
 };
 
-async function refreshCloud(){try{await loadCloudState();}catch(e){console.error('refresh',e);}}
+let __mkRefreshFails=0,__mkLastGoodSync='';
+function __mkSyncStale(show){let n=document.getElementById('mkSyncStale');if(!show){if(n)n.remove();return;}if(!n){n=document.createElement('div');n.id='mkSyncStale';n.dir='rtl';n.title='اضغط لإعادة المحاولة';n.style.cssText='position:fixed;bottom:14px;left:14px;z-index:9998;background:#7c2d12;color:#fff;padding:10px 14px;border-radius:10px;box-shadow:0 6px 20px #0003;font:13px Tahoma,Arial;max-width:330px;line-height:1.7;cursor:pointer';n.addEventListener('click',()=>{try{refreshCloud();}catch(e){}});document.body.appendChild(n);}n.textContent='تعذر تحديث البيانات من السحابة. المعروض آخر نسخة ناجحة'+(__mkLastGoodSync?' ('+__mkLastGoodSync+')':'')+' — اضغط للمحاولة.';}
+async function refreshCloud(){try{await loadCloudState();__mkRefreshFails=0;__mkLastGoodSync=new Date().toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'});__mkSyncStale(false);}catch(e){__mkRefreshFails++;console.error('refresh',e);if(__mkRefreshFails>=2)__mkSyncStale(true);}}
 
 function exportBackup(){if(!isAdmin()){alert('النسخة الاحتياطية متاحة للمدير فقط.');return;}const blob=new Blob([JSON.stringify(db,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='MAKTABY_LAW_OFFICE_V9_BACKUP_'+today()+'.json';a.click();URL.revokeObjectURL(a.href)}
 function importOfficeData(ev){
@@ -473,6 +605,7 @@ function importOfficeData(ev){
 }
 function esc(s=''){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function ensureTaskIdentityV10(task){if(!task||typeof task!=='object')return '';const id=String(task._id||task.id||'').trim();if(id){task._id=id;return id;}const generated='task-'+(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,12));task._id=generated;return generated;}
+function mkTaskCourtKeyV2(court){return String(court||'').replace(/\s+/g,' ').trim()||'بدون محكمة';}
 function taskStatusIsCompletedV10(status){return ['تم التنفيذ','منتهي','منفذ','completed','done'].includes(String(status||'').trim().toLocaleLowerCase('ar'));}
 function isPendingDecisionSessionV10(c){return !!(c&&!c.archived&&String(c.date||'').slice(0,10)<today()&&!String(c.result||'').trim()&&!c.decisionReceivedAt);}
 function syncOverdueSessionDecisionTasksV10(){
@@ -660,7 +793,14 @@ function syncSessionRequiredTaskV10(caseRow){
  const task={...(existing||{}),_id:existing?._id||('task-session-'+caseId),sourceKey,source:'الجلسات',sourceCaseId:caseId,client:caseRow.client||'',clients:Array.isArray(caseRow.clients)&&caseRow.clients.length?caseRow.clients:[caseRow.client].filter(Boolean),court:caseRow.court||'',caseNumber:caseRow.number||'',task:text,date:caseRow.date||today(),assignee:caseRow.assignee||currentUser?.name||'',status:existing?.status||'مطلوب',createdAt:existing?.createdAt||new Date().toISOString()};
  if(existing)Object.assign(existing,task);else db.tasks.push(task);
 }
-$('#form').onsubmit=e=>{e.preventDefault();let obj=Object.fromEntries(new FormData(e.target).entries());if(formType==='case'){const selectedClientInputs=[...e.target.querySelectorAll('[name="clients[]"]')];const selectedClients=selectedClientInputs.map(el=>String(el.value||'').trim()).filter(Boolean);const normalizeClientPick=v=>String(v||'').normalize('NFKC').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/[\s\-ـ]+/g,' ').trim().toLocaleLowerCase('ar');const unknownClient=selectedClients.find(n=>!(db.clients||[]).some(c=>normalizeClientPick(c.name)===normalizeClientPick(n)));if(unknownClient){alert('اسم الموكل «'+unknownClient+'» غير موجود في ملفات العملاء. اختر الاسم من الاقتراحات أو أضف الموكل أولاً من صفحة العملاء.');const bad=selectedClientInputs.find(el=>normalizeClientPick(el.value)===normalizeClientPick(unknownClient));bad?.focus();return;}const selectedOpponents=[...e.target.querySelectorAll('[name="opponents[]"]')].map(el=>String(el.value||'').trim()).filter(Boolean);obj.clients=[...new Set(selectedClients)];obj.client=obj.clients[0]||'';obj.opponents=[...new Set(selectedOpponents)];obj.opponent=obj.opponents[0]||'';}const limited=isLimitedStaff();if(formType==='announcement'){obj.delivered=!!obj.receivedDate;obj.archived=!!obj.receivedDate;obj.status=obj.receivedDate?'تم الاستلام':'قيد الإعلان';}if(formType==='case'){const existingCase=Number.isInteger(editingCaseIndex)?db.cases[editingCaseIndex]:null;obj.caseId=existingCase?(existingCase.caseId||existingCase.id||('case-'+(globalThis.crypto?.randomUUID?.()||Date.now()))):(obj.caseId||('case-'+(globalThis.crypto?.randomUUID?.()||Date.now())));obj.result=obj.result||'';obj.history=Array.isArray(obj.history)?obj.history:(Array.isArray(existingCase?.history)?existingCase.history:[]);if(!obj.clients?.length&&existingCase?.client)obj.clients=Array.isArray(existingCase.clients)&&existingCase.clients.length?existingCase.clients:[existingCase.client];obj.archived=false;}if(formType==='expense'){(async()=>{try{const selected=String(obj.client||'').trim();const normClientName=v=>String(v||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('ar');const officeGeneral=normClientName(selected)==='مصروفات عامة';const chosenClient=!officeGeneral?(db.clients||[]).find(c=>c&&normClientName(c.name)===normClientName(selected)):null;if(!officeGeneral&&!chosenClient)throw new Error('الاسم غير مسجل في العملاء. اكتب اسمًا مطابقًا لعميل موجود أو اختر «مصروفات عامة».');const {data:{user}}=await sb.auth.getUser();if(!user?.id)throw new Error('انتهت جلسة الدخول؛ سجل الدخول مرة أخرى.');const payload={client_name:officeGeneral?'مصروفات عامة':String(chosenClient.name).trim(),expense_type:obj.category,description:obj.title+(obj.notes?' | '+obj.notes:''),amount:Number(obj.amount),expense_date:obj.date||today(),employee_id:user.id,employee_name:currentUser.name,approval_status:'pending'};if(!Number.isFinite(payload.amount)||payload.amount<=0)throw new Error('أدخل مبلغًا صحيحًا أكبر من صفر.');const {error}=await sb.from('expenses').insert(payload);if(error)throw error;closeModal();await loadCloudState();alert('تم تسجيل المصروف على السحابة بنجاح.');}catch(err){alert('تعذر تسجيل المصروف: '+err.message);}})();return;}if(formType==='income'){if(!canManageOffice()){alert('تسجيل الوارد متاح للمدير أو مديرة المكتب فقط.');return;}obj.kind='وارد';obj.enteredBy=currentUser?.name||'';const normNo=v=>String(v||'').trim().replace(/\s+/g,'').toLocaleLowerCase('ar');const n=normNo(obj.enrollmentNumber);if(n&&db.transactions.some((x,i)=>i!==window.editingIncomeIndexV951&&x.kind==='وارد'&&!x.voidedAt&&normNo(x.enrollmentNumber)===n)){alert('رقم الحصر مسجل بالفعل في الوارد. راجع السجل الموجود بدل إنشاء حركة مكررة.');return;}if(Number.isInteger(window.editingIncomeIndexV951)&&db.transactions[window.editingIncomeIndexV951]){db.transactions[window.editingIncomeIndexV951]={...db.transactions[window.editingIncomeIndexV951],...obj};window.editingIncomeIndexV951=null;}else db.transactions.push({...obj,id:obj.id||('income-'+(globalThis.crypto?.randomUUID?.()||Date.now()))});closeModal();save();return;}if(formType==='transaction'){if(!canManageOffice()){alert('إدارة الحركات المالية متاحة للمدير أو مديرة المكتب فقط.');return;}obj.enteredBy=currentUser?.name||'';}if(formType==='task'&&canManageOffice()&&taskStatusIsCompletedV10(obj.status)){obj.status='تم التنفيذ';obj.completionDate=obj.completionDate||today();obj.completionNote=obj.completionNote||obj.notes||'';obj.completedBy=obj.completedBy||obj.assignee||currentUser?.name||'غير محدد';}if(limited&&formType==='task'){const original=editingTaskIndex!==null?{...db.tasks[editingTaskIndex]}:null;obj._id=original?original._id||('task-'+editingTaskIndex+'-'+String(original.date||'')):('task-'+Date.now()+'-'+Math.random().toString(36).slice(2,7));if(original&&taskStatusIsCompletedV10(obj.status)){obj.status='تم التنفيذ';obj.completionDate=obj.completionDate||today();obj.completionNote=String(obj.completionNote||obj.notes||'').trim();obj.completedBy=currentUser?.name||'';if(!obj.completionNote){alert('اكتب بيان ما تم إنجازه قبل إرسال طلب الإنهاء.');return;}submitApprovalRequest('task_update',{original,updated:obj,completionRequest:true});closeModal();return;}if(original)obj.status=original.status||'مطلوب';submitApprovalRequest(original?'task_update':'task_create',{original,updated:obj});closeModal();return;}if(limited&&formType==='enumeration'){submitApprovalRequest('enumeration_create',{record:obj});closeModal();return;}if(limited&&formType==='announcement'){const original=editingAnnouncementIndex!==null?{...db.announcements[editingAnnouncementIndex]}:null;if(original)submitApprovalRequest('announcement_update',{original,updated:obj});else{obj.delivered=false;obj.archived=false;obj.receivedDate='';obj.receivedBy='';obj.status='بانتظار الاعتماد';submitApprovalRequest('announcement_create',{record:obj});}closeModal();return;}if(limited&&formType==='case'){if(editingCaseIndex!==null){submitApprovalRequest('session_record_update',{caseId:db.cases[editingCaseIndex].caseId||db.cases[editingCaseIndex].id||'',original:{...db.cases[editingCaseIndex]},updated:{...obj,caseId:db.cases[editingCaseIndex].caseId||db.cases[editingCaseIndex].id||('case-'+(globalThis.crypto?.randomUUID?.()||Date.now()))}});}else{obj.history=[];obj.archived=false;submitApprovalRequest('session_create',{record:obj});}closeModal();return;}if(formType==='case'&&editingCaseIndex!==null){const old=db.cases[editingCaseIndex];const history=Array.isArray(old.history)?old.history.slice():[];if(old.date&&obj.date&&old.date!==obj.date){history.push({date:old.date,roll:String(old.roll||'').trim(),subject:old.subject||'',circuit:old.circuit||'',venue:old.venue||'',decision:old.result||'تعديل بيانات الجلسة',reason:'تم تعديل تاريخ الجلسة من شاشة تعديل البيانات',savedAt:today()});if(obj.date!==old.date)obj.roll='';}db.cases[editingCaseIndex]={...old,...obj,history};editingCaseIndex=null;}else if(formType==='announcement'&&obj.receivedDate){db.announcementArchive.push({...obj,archiveDate:today()});}else if(formType==='enumeration'&&editingEnumerationIndex!==null){const oldEnumeration=db.enumerations[editingEnumerationIndex];db.enumerations[editingEnumerationIndex]={...oldEnumeration,...obj,_maktabyId:oldEnumeration._maktabyId||('enum-'+encodeURIComponent(enumerationLegacyKey(oldEnumeration)).slice(0,180)),_lastEditedAt:new Date().toISOString(),_lastEditedBy:currentUser?.name||''};editingEnumerationIndex=null;}else if(formType==='task'&&editingTaskIndex!==null){const taskIndex=editingTaskIndex,oldTask=db.tasks[taskIndex];const updatedTask={...oldTask,...obj,_id:ensureTaskIdentityV10(oldTask)};recordTaskHistoryV106(updatedTask,'تعديل',taskChangeSummaryV106(oldTask,updatedTask));if(taskStatusIsCompletedV10(updatedTask.status)){updatedTask.status='تم التنفيذ';updatedTask.completionDate=updatedTask.completionDate||today();updatedTask.completionNote=updatedTask.completionNote||updatedTask.notes||'';updatedTask.completedBy=updatedTask.completedBy||updatedTask.assignee||currentUser?.name||'غير محدد';archiveCompletedTaskV109(updatedTask,taskIndex,currentUser?.name||'الإدارة');}else db.tasks[taskIndex]=updatedTask;editingTaskIndex=null;}else if(formType==='announcement'&&editingAnnouncementIndex!==null){db.announcements[editingAnnouncementIndex]={...db.announcements[editingAnnouncementIndex],...obj};editingAnnouncementIndex=null;}else{if(formType==='task'){obj._id=ensureTaskIdentityV10(obj);obj.priority=obj.priority||'عادية';obj.history=Array.isArray(obj.history)?obj.history:[];recordTaskHistoryV106(obj,'إنشاء',{task:obj.task,assignee:obj.assignee,date:obj.date,priority:obj.priority,status:obj.status});}if(formType==='case'&&editingCaseIndex===null){const _nk=String(obj.number||'').trim().toLowerCase(),_ck=String(obj.court||'').trim().toLowerCase();if(_nk){const _dup=(db.cases||[]).find(c=>!c.archived&&String(c.number||'').trim().toLowerCase()===_nk&&String(c.court||'').trim().toLowerCase()===_ck);if(_dup){alert('القضية رقم '+String(obj.number)+' مسجلة بالفعل في '+(obj.court||'نفس المحكمة')+' — لم يتم إنشاء نسخة مكررة.');return;}}}db[{client:'clients',case:'cases',announcement:'announcements',task:'tasks',enumeration:'enumerations',transaction:'transactions'}[formType]].push(obj);if(formType==='task'&&taskStatusIsCompletedV10(obj.status)){obj.status='تم التنفيذ';obj.completionDate=obj.completionDate||today();obj.completionNote=obj.completionNote||obj.notes||'';obj.completedBy=obj.completedBy||obj.assignee||currentUser?.name||'غير محدد';archiveCompletedTaskV109(obj,db.tasks.length-1,currentUser?.name||'الإدارة');}}if(formType==='case'){const savedCase=editingCaseIndex===null?db.cases.find(c=>String(c.caseId||'')===String(obj.caseId||'')):null;syncSessionRequiredTaskV10(savedCase||db.cases.find(c=>String(c.caseId||c.id||'')===String(obj.caseId||''))||obj);}const operationalForm=['task','case'].includes(formType);closeModal();if(operationalForm){try{render()}catch(_){}saveOperationalStateQueued().then(()=>setCloudStatus('تم حفظ البيانات التشغيلية ومزامنتها')).catch(err=>{setCloudStatus('لم تُحفظ على السحابة — إعادة المحاولة تلقائيًا');alert('لم تُحفظ البيانات على السحابة: '+(err.message||err)+'\nالسجل ظاهر على شاشتك ولم يُفقد، وسيُعاد الحفظ تلقائيًا. لا تعده من جديد.');scheduleOperationalRetry();});}else save()};
+$('#form').onsubmit=e=>{e.preventDefault();let obj=Object.fromEntries(new FormData(e.target).entries());if(formType==='case'){const selectedClientInputs=[...e.target.querySelectorAll('[name="clients[]"]')];const selectedClients=selectedClientInputs.map(el=>String(el.value||'').trim()).filter(Boolean);const normalizeClientPick=v=>String(v||'').normalize('NFKC').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/[\s\-ـ]+/g,' ').trim().toLocaleLowerCase('ar');const unknownClient=selectedClients.find(n=>!(db.clients||[]).some(c=>normalizeClientPick(c.name)===normalizeClientPick(n)));if(unknownClient){alert('اسم الموكل «'+unknownClient+'» غير موجود في ملفات العملاء. اختر الاسم من الاقتراحات أو أضف الموكل أولاً من صفحة العملاء.');const bad=selectedClientInputs.find(el=>normalizeClientPick(el.value)===normalizeClientPick(unknownClient));bad?.focus();return;}const selectedOpponents=[...e.target.querySelectorAll('[name="opponents[]"]')].map(el=>String(el.value||'').trim()).filter(Boolean);obj.clients=[...new Set(selectedClients)];obj.client=obj.clients[0]||'';obj.opponents=[...new Set(selectedOpponents)];obj.opponent=obj.opponents[0]||'';}const limited=isLimitedStaff();if(formType==='announcement'){obj.delivered=!!obj.receivedDate;obj.archived=!!obj.receivedDate;obj.status=obj.receivedDate?'تم الاستلام':'قيد الإعلان';}if(formType==='case'){const existingCase=Number.isInteger(editingCaseIndex)?db.cases[editingCaseIndex]:null;obj.caseId=existingCase?(existingCase.caseId||existingCase.id||('case-'+(globalThis.crypto?.randomUUID?.()||Date.now()))):(obj.caseId||('case-'+(globalThis.crypto?.randomUUID?.()||Date.now())));obj.result=obj.result||'';obj.history=Array.isArray(obj.history)?obj.history:(Array.isArray(existingCase?.history)?existingCase.history:[]);if(!obj.clients?.length&&existingCase?.client)obj.clients=Array.isArray(existingCase.clients)&&existingCase.clients.length?existingCase.clients:[existingCase.client];obj.archived=false;}if(formType==='expense'){(async()=>{try{const selected=String(obj.client||'').trim();const normClientName=v=>String(v||'').trim().replace(/\s+/g,' ').toLocaleLowerCase('ar');const officeGeneral=normClientName(selected)==='مصروفات عامة';const chosenClient=!officeGeneral?(db.clients||[]).find(c=>c&&normClientName(c.name)===normClientName(selected)):null;if(!officeGeneral&&!chosenClient)throw new Error('الاسم غير مسجل في العملاء. اكتب اسمًا مطابقًا لعميل موجود أو اختر «مصروفات عامة».');const {data:{user}}=await sb.auth.getUser();if(!user?.id)throw new Error('انتهت جلسة الدخول؛ سجل الدخول مرة أخرى.');const payload={client_name:officeGeneral?'مصروفات عامة':String(chosenClient.name).trim(),expense_type:obj.category,description:obj.title+(obj.notes?' | '+obj.notes:''),amount:Number(obj.amount),expense_date:obj.date||today(),employee_id:user.id,employee_name:currentUser.name,approval_status:'pending'};if(!Number.isFinite(payload.amount)||payload.amount<=0)throw new Error('أدخل مبلغًا صحيحًا أكبر من صفر.');const {error}=await sb.from('expenses').insert(payload);if(error)throw error;closeModal();await loadCloudState();alert('تم تسجيل المصروف على السحابة بنجاح.');}catch(err){alert('تعذر تسجيل المصروف: '+err.message);}})();return;}if(formType==='income'){if(!canManageOffice()){alert('تسجيل الوارد متاح للمدير أو مديرة المكتب فقط.');return;}obj.kind='وارد';obj.enteredBy=currentUser?.name||'';const normNo=v=>String(v||'').trim().replace(/\s+/g,'').toLocaleLowerCase('ar');const n=normNo(obj.enrollmentNumber);if(n&&db.transactions.some((x,i)=>i!==window.editingIncomeIndexV951&&x.kind==='وارد'&&!x.voidedAt&&normNo(x.enrollmentNumber)===n)){alert('رقم الحصر مسجل بالفعل في الوارد. راجع السجل الموجود بدل إنشاء حركة مكررة.');return;}const __mkIncId=obj.id||('income-'+(globalThis.crypto?.randomUUID?.()||Date.now()));const __mkEditIdx=Number.isInteger(window.editingIncomeIndexV951)?window.editingIncomeIndexV951:null;const __mkPrev=__mkEditIdx!=null?db.transactions[__mkEditIdx]:null;const __mkSnap=(typeof window.mkMoneySnapshot==='function')?window.mkMoneySnapshot():null;let __mkApply=null;try{__mkApply=(typeof window.mkMoneyApplyIncome==='function')?window.mkMoneyApplyIncome({...obj,id:__mkIncId},__mkPrev):null;}catch(__mkErr){console.warn('[MAKTABY money link]',__mkErr);alert('تعذر ربط الوارد بالأتعاب: '+(__mkErr&&__mkErr.message||__mkErr));return;}if(__mkApply&&__mkApply.blocked){alert(__mkApply.message);return;}if(__mkApply&&__mkApply.cancelled)return;if(__mkApply&&__mkApply.patch){obj.agreementId=__mkApply.patch.agreementId;obj.feePaymentId=__mkApply.patch.paymentId;}if(__mkPrev){db.transactions[__mkEditIdx]={...__mkPrev,...obj};window.editingIncomeIndexV951=null;}else db.transactions.push({...obj,id:__mkIncId});closeModal();Promise.resolve().then(function(){return save();}).catch(function(__mkErr){if(__mkSnap&&typeof window.mkMoneyRestore==='function'){try{window.mkMoneyRestore(__mkSnap);}catch(_e){}}alert('لم يتم حفظ حركة الوارد: '+((__mkErr&&__mkErr.message)||__mkErr)+'\nتم التراجع عن أي ربط أو دفعة، فمفيش نص حفظ. جرّب تاني.');try{render();}catch(_e){}});return;}if(formType==='transaction'){if(!canManageOffice()){alert('إدارة الحركات المالية متاحة للمدير أو مديرة المكتب فقط.');return;}obj.enteredBy=currentUser?.name||'';}if(formType==='task'&&canManageOffice()&&taskStatusIsCompletedV10(obj.status)){obj.status='تم التنفيذ';obj.completionDate=obj.completionDate||today();obj.completionNote=obj.completionNote||obj.notes||'';obj.completedBy=obj.completedBy||obj.assignee||currentUser?.name||'غير محدد';}if(limited&&formType==='task'){const original=editingTaskIndex!==null?{...db.tasks[editingTaskIndex]}:null;obj._id=original?original._id||('task-'+editingTaskIndex+'-'+String(original.date||'')):('task-'+Date.now()+'-'+Math.random().toString(36).slice(2,7));if(original&&taskStatusIsCompletedV10(obj.status)){obj.status='تم التنفيذ';obj.completionDate=obj.completionDate||today();obj.completionNote=String(obj.completionNote||obj.notes||'').trim();obj.completedBy=currentUser?.name||'';if(!obj.completionNote){alert('اكتب بيان ما تم إنجازه قبل إرسال طلب الإنهاء.');return;}submitApprovalRequest('task_update',{original,updated:obj,completionRequest:true});closeModal();return;}if(original)obj.status=original.status||'مطلوب';submitApprovalRequest(original?'task_update':'task_create',{original,updated:obj});closeModal();return;}if(limited&&formType==='enumeration'){submitApprovalRequest('enumeration_create',{record:obj});closeModal();return;}if(limited&&formType==='announcement'){const original=editingAnnouncementIndex!==null?{...db.announcements[editingAnnouncementIndex]}:null;if(original)submitApprovalRequest('announcement_update',{original,updated:obj});else{obj.delivered=false;obj.archived=false;obj.receivedDate='';obj.receivedBy='';obj.status='بانتظار الاعتماد';submitApprovalRequest('announcement_create',{record:obj});}closeModal();return;}if(limited&&formType==='case'){if(editingCaseIndex!==null){submitApprovalRequest('session_record_update',{caseId:db.cases[editingCaseIndex].caseId||db.cases[editingCaseIndex].id||'',original:{...db.cases[editingCaseIndex]},updated:{...obj,caseId:db.cases[editingCaseIndex].caseId||db.cases[editingCaseIndex].id||('case-'+(globalThis.crypto?.randomUUID?.()||Date.now()))}});}else{obj.history=[];obj.archived=false;submitApprovalRequest('session_create',{record:obj});}closeModal();return;}if(formType==='case'&&editingCaseIndex!==null){const old=db.cases[editingCaseIndex];const history=Array.isArray(old.history)?old.history.slice():[];if(old.date&&obj.date&&old.date!==obj.date){history.push({date:old.date,roll:String(old.roll||'').trim(),subject:old.subject||'',circuit:old.circuit||'',venue:old.venue||'',decision:old.result||'تعديل بيانات الجلسة',reason:'تم تعديل تاريخ الجلسة من شاشة تعديل البيانات',savedAt:today()});if(obj.date!==old.date)obj.roll='';}db.cases[editingCaseIndex]={...old,...obj,history};editingCaseIndex=null;}else if(formType==='announcement'&&obj.receivedDate){db.announcementArchive.push({...obj,archiveDate:today()});}else if(formType==='enumeration'&&editingEnumerationIndex!==null){const oldEnumeration=db.enumerations[editingEnumerationIndex];db.enumerations[editingEnumerationIndex]={...oldEnumeration,...obj,_maktabyId:oldEnumeration._maktabyId||('enum-'+encodeURIComponent(enumerationLegacyKey(oldEnumeration)).slice(0,180)),_lastEditedAt:new Date().toISOString(),_lastEditedBy:currentUser?.name||''};editingEnumerationIndex=null;}else if(formType==='task'&&editingTaskIndex!==null){const taskIndex=editingTaskIndex,oldTask=db.tasks[taskIndex];const updatedTask={...oldTask,...obj,_id:ensureTaskIdentityV10(oldTask)};recordTaskHistoryV106(updatedTask,'تعديل',taskChangeSummaryV106(oldTask,updatedTask));window.__mkFocusTaskId=String(updatedTask._id||'');if(taskStatusIsCompletedV10(updatedTask.status)){updatedTask.status='تم التنفيذ';updatedTask.completionDate=updatedTask.completionDate||today();updatedTask.completionNote=updatedTask.completionNote||updatedTask.notes||'';updatedTask.completedBy=updatedTask.completedBy||updatedTask.assignee||currentUser?.name||'غير محدد';archiveCompletedTaskV109(updatedTask,taskIndex,currentUser?.name||'الإدارة');}else db.tasks[taskIndex]=updatedTask;editingTaskIndex=null;}else if(formType==='announcement'&&editingAnnouncementIndex!==null){db.announcements[editingAnnouncementIndex]={...db.announcements[editingAnnouncementIndex],...obj};editingAnnouncementIndex=null;}else{if(formType==='task'){obj._id=ensureTaskIdentityV10(obj);window.__mkFocusTaskId=String(obj._id||'');obj.priority=obj.priority||'عادية';obj.history=Array.isArray(obj.history)?obj.history:[];recordTaskHistoryV106(obj,'إنشاء',{task:obj.task,assignee:obj.assignee,date:obj.date,priority:obj.priority,status:obj.status});}if(formType==='case'&&editingCaseIndex===null){const _nk=String(obj.number||'').trim().toLowerCase(),_ck=String(obj.court||'').trim().toLowerCase();if(_nk){const _dup=(db.cases||[]).find(c=>!c.archived&&String(c.number||'').trim().toLowerCase()===_nk&&String(c.court||'').trim().toLowerCase()===_ck);if(_dup){alert('القضية رقم '+String(obj.number)+' مسجلة بالفعل في '+(obj.court||'نفس المحكمة')+' — لم يتم إنشاء نسخة مكررة.');return;}}}db[{client:'clients',case:'cases',announcement:'announcements',task:'tasks',enumeration:'enumerations',transaction:'transactions'}[formType]].push(obj);if(formType==='task'&&taskStatusIsCompletedV10(obj.status)){obj.status='تم التنفيذ';obj.completionDate=obj.completionDate||today();obj.completionNote=obj.completionNote||obj.notes||'';obj.completedBy=obj.completedBy||obj.assignee||currentUser?.name||'غير محدد';archiveCompletedTaskV109(obj,db.tasks.length-1,currentUser?.name||'الإدارة');}}if(formType==='case'){const savedCase=editingCaseIndex===null?db.cases.find(c=>String(c.caseId||'')===String(obj.caseId||'')):null;syncSessionRequiredTaskV10(savedCase||db.cases.find(c=>String(c.caseId||c.id||'')===String(obj.caseId||''))||obj);}if(formType==='task'&&!taskStatusIsCompletedV10(obj.status)){
+ // The folder key is the court name, or «بدون محكمة» when the task has no court.
+ window.__mkOpenTaskFolder=mkTaskCourtKeyV2(obj.court);
+ window.__mkFocusTask=String(obj.task||'');
+ // A search filter left over from earlier would hide the task that was just added.
+ if(window.taskSearch){const q=String(window.taskSearch).trim().toLocaleLowerCase('ar');const hay=[obj.task,obj.client,obj.court,obj.assignee].filter(Boolean).join(' ').toLocaleLowerCase('ar');if(q&&hay.indexOf(q)<0)window.taskSearch='';}
+}
+const operationalForm=['task','case'].includes(formType);closeModal();if(operationalForm){try{render()}catch(_){}if(window.__mkFocusTask||window.__mkFocusTaskId)setTimeout(__mkRevealNewTask,0);saveOperationalStateQueued().then(()=>setCloudStatus('تم حفظ البيانات التشغيلية ومزامنتها')).catch(err=>{setCloudStatus('لم تُحفظ على السحابة — إعادة المحاولة تلقائيًا');alert('لم تُحفظ البيانات على السحابة: '+(err.message||err)+'\nالسجل ظاهر على شاشتك ولم يُفقد، وسيُعاد الحفظ تلقائيًا. لا تعده من جديد.');scheduleOperationalRetry();});}else save()};
 window.openSessionDocumentsV104=function(i){
  const c=db.cases[i];if(!c)return;if(!canManageOffice())return alert('إنشاء وحفظ المحررات القانونية متاح للمدير أو مديرة المكتب فقط.');
  const types=['إعادة إعلان','إعلان بالحكم','طلب شهادة بعدم حدوث استئناف','إعلان دعوى','إنذار'];
@@ -705,7 +845,7 @@ if(page==='cases'){
  window.caseCompactSelectedIndex=selectedIndex;
  const caseStatus=c=>isPendingDecisionSessionV10(c)?'<span class="v109-status late">مطلوب قرار</span>':(String(c.date||'')<today()?'<span class="v109-status late">متأخرة</span>':(String(c.date||'')===today()?'<span class="v109-status today">اليوم</span>':'<span class="v109-status upcoming">قادمة</span>'));
  const compactRows=allCaseRows.map(c=>{const i=db.cases.indexOf(c);return `<tr class="${i===selectedIndex?'v109-selected':''}" onclick="selectCaseCompactV10(${i})"><td><b>${esc((Array.isArray(c.clients)&&c.clients.length?c.clients:[c.client]).filter(Boolean).join('، ')||'—')}</b><small>${esc((Array.isArray(c.opponents)&&c.opponents.length?c.opponents:[c.opponent]).filter(Boolean).join('، ')||'')}</small></td><td>${esc(c.number||'—')}</td><td>${esc(c.subject||c.caseType||'—')}</td><td>${esc(c.court||'—')}<small>${esc(c.circuit||'')}</small></td><td><b>${esc(c.date||'—')}</b></td><td>${esc(c.roll||'—')}</td><td>${caseStatus(c)}</td><td><button class="v109-row-action" type="button" onclick="event.stopPropagation();selectCaseCompactV10(${i})">عرض</button></td></tr>`;});
- const detail=selectedCase?`<section class="v109-detail panel"><div class="v109-detail-head"><div><h3>تفاصيل القضية والجلسة</h3><div class="sub">${esc(selectedCase.client||'—')} · ${esc(selectedCase.number||'بدون رقم دعوى')} · ${esc(selectedCase.subject||selectedCase.caseType||'')}</div></div><div class="v109-detail-actions"><button class="btn light" onclick="openCaseTimeline109(${selectedIndex})">◷ الخط الزمني</button><button class="btn light" onclick="openSessionDocumentsV104(${selectedIndex})">المحررات والإعلانات (${(selectedCase.sessionDocuments||[]).length})</button><button class="btn light" onclick="sendCaseWhatsAppV10(${selectedIndex})">واتساب الموكل</button><button class="btn light" onclick="viewHistory(${selectedIndex})">سجل الجلسات</button>${canManageOffice()?`<button class="btn light" onclick="editCaseV67(${selectedIndex})">تعديل البيانات</button>`:''}</div></div><div class="v109-tabs"><button class="active" type="button" onclick="setCaseCompactTabV10('session',this)">بيانات الجلسة</button><button type="button" onclick="viewHistory(${selectedIndex})">الجلسات السابقة</button><button type="button" onclick="openCaseTimeline109(${selectedIndex})">الخط الزمني</button><button type="button" onclick="openSessionDocumentsV104(${selectedIndex})">المحررات والإعلانات</button><button type="button" onclick="sendCaseWhatsAppV10(${selectedIndex})">واتساب الموكل</button></div><div class="v109-detail-grid"><div><label>تاريخ الجلسة الحالية</label><strong>${esc(selectedCase.date||'—')}</strong><label>المحكمة والدائرة</label><strong>${esc(selectedCase.court||'—')} — ${esc(selectedCase.circuit||'—')}</strong><label>مكان الانعقاد</label><strong>${esc(selectedCase.venue||'—')}</strong><label>نوع الدعوى والخصم</label><strong>${esc(selectedCase.caseType||'—')} — ${esc((selectedCase.opponents||[selectedCase.opponent]).filter(Boolean).join('، ')||'—')}</strong></div><div class="v109-edit-fields"><label for="roll_${selectedIndex}">رول الجلسة</label><input id="roll_${selectedIndex}" type="text" maxlength="80" value="${esc(selectedCase.roll||'')}" placeholder="رقم الرول"><label for="decision_${selectedIndex}">قرار الجلسة / المنطوق</label><textarea id="decision_${selectedIndex}" rows="2" placeholder="اكتب القرار أو المنطوق">${esc(selectedCase.result||'')}</textarea><label for="reason_${selectedIndex}">سبب التأجيل</label><input id="reason_${selectedIndex}" type="text" value="${esc(selectedCase.adjournment||'')}" placeholder="سبب التأجيل"><label for="next_${selectedIndex}">تحديد الجلسة الجديدة</label><input id="next_${selectedIndex}" type="date" aria-label="تاريخ الجلسة الجديدة بعد الحالية"><div class="v109-save-row">${(canManageOffice()||isEmployee())?`<button class="btn goldbtn" onclick="saveSessionUpdate(${selectedIndex})">${isEmployee()?'إرسال للاعتماد':'حفظ القرار وترحيل الجلسة'}</button>`:''}${canManageOffice()?`<button class="btn light" onclick="archiveCase(${selectedIndex})">ترحيل إلى الأرشيف</button>`:''}</div></div></div></section>`:'<section class="panel empty">لا توجد قضايا مطابقة للبحث.</section>';
+ const detail=selectedCase?`<section class="v109-detail panel"><div class="v109-detail-head"><div><h3>تفاصيل القضية والجلسة</h3><div class="sub">${esc(selectedCase.client||'—')} · ${esc(selectedCase.number||'بدون رقم دعوى')} · ${esc(selectedCase.subject||selectedCase.caseType||'')}</div></div><div class="v109-detail-actions"><button class="btn light" onclick="openCaseTimeline109(${selectedIndex})">◷ الخط الزمني</button><button class="btn light" onclick="openSessionDocumentsV104(${selectedIndex})">المحررات والإعلانات (${(selectedCase.sessionDocuments||[]).length})</button><button class="btn light" onclick="sendCaseWhatsAppV10(${selectedIndex})">واتساب الموكل</button><button class="btn light" onclick="viewHistory(${selectedIndex})">سجل الجلسات</button><button class="btn light" onclick="openAppealPanelForCaseV10(${selectedIndex})">⚖️ مواعيد الطعن</button>${canManageOffice()?`<button class="btn light" onclick="editCaseV67(${selectedIndex})">تعديل البيانات</button>`:''}</div></div><div class="v109-tabs"><button class="active" type="button" onclick="setCaseCompactTabV10('session',this)">بيانات الجلسة</button><button type="button" onclick="viewHistory(${selectedIndex})">الجلسات السابقة</button><button type="button" onclick="openCaseTimeline109(${selectedIndex})">الخط الزمني</button><button type="button" onclick="openSessionDocumentsV104(${selectedIndex})">المحررات والإعلانات</button><button type="button" onclick="sendCaseWhatsAppV10(${selectedIndex})">واتساب الموكل</button></div><div class="v109-detail-grid"><div><label>تاريخ الجلسة الحالية</label><strong>${esc(selectedCase.date||'—')}</strong><label>المحكمة والدائرة</label><strong>${esc(selectedCase.court||'—')} — ${esc(selectedCase.circuit||'—')}</strong><label>مكان الانعقاد</label><strong>${esc(selectedCase.venue||'—')}</strong><label>نوع الدعوى والخصم</label><strong>${esc(selectedCase.caseType||'—')} — ${esc((selectedCase.opponents||[selectedCase.opponent]).filter(Boolean).join('، ')||'—')}</strong></div><div class="v109-edit-fields"><label for="roll_${selectedIndex}">رول الجلسة</label><input id="roll_${selectedIndex}" type="text" maxlength="80" value="${esc(selectedCase.roll||'')}" placeholder="رقم الرول"><label for="decision_${selectedIndex}">قرار الجلسة / المنطوق</label><textarea id="decision_${selectedIndex}" rows="2" placeholder="اكتب القرار أو المنطوق">${esc(selectedCase.result||'')}</textarea><label for="reason_${selectedIndex}">سبب التأجيل</label><input id="reason_${selectedIndex}" type="text" value="${esc(selectedCase.adjournment||'')}" placeholder="سبب التأجيل"><label for="next_${selectedIndex}">تحديد الجلسة الجديدة</label><input id="next_${selectedIndex}" type="date" aria-label="تاريخ الجلسة الجديدة بعد الحالية"><div class="v109-save-row">${(canManageOffice()||isEmployee())?`<button class="btn goldbtn" onclick="saveSessionUpdate(${selectedIndex})">${isEmployee()?'إرسال للاعتماد':'حفظ القرار وترحيل الجلسة'}</button>`:''}${canManageOffice()?`<button class="btn light" onclick="archiveCase(${selectedIndex})">ترحيل إلى الأرشيف</button>`:''}</div></div></div></section>`:'<section class="panel empty">لا توجد قضايا مطابقة للبحث.</section>';
  html=`<div class="pagehead v109-pagehead"><div><h1>القضايا والجلسات</h1><div class="sub">لوحة مختصرة تعرض موقف كل جلسة، وتفتح تفاصيل القضية عند اختيارها دون ازدحام الشاشة.</div></div>${canManageOffice()||canRequestSessions()?`<button class="btn goldbtn" onclick="openForm('case')">${canManageOffice()?'+ إضافة قضية / جلسة':'طلب إضافة قضية / جلسة'}</button>`:''}</div><div class="v109-stats"><div class="v109-stat blue"><span>إجمالي القضايا</span><b>${allCaseRows.length}</b></div><div class="v109-stat red"><span>جلسات متأخرة</span><b>${allCaseRows.filter(c=>String(c.date||'')<today()).length}</b></div><div class="v109-stat green"><span>مطلوب قرارها</span><b>${pendingDecisionRows.length}</b></div><div class="v109-stat purple"><span>جلسات قادمة</span><b>${allCaseRows.filter(c=>String(c.date||'')>=today()&&!isPendingDecisionSessionV10(c)).length}</b></div></div><div class="v109-toolbar"><input class="search" type="search" placeholder="ابحث بالموكل أو رقم الدعوى أو الموضوع أو المحكمة..." value="${esc(window.caseSearch||'')}" oninput="window.caseSearch=this.value;scheduleSearchRender()"><span>الجلسات المطلوب قرارها تظهر أولاً تلقائيًا</span></div><div class="v109-case-layout"><section class="panel v109-table-panel"><div class="v109-table-title"><h3>قائمة الجلسات</h3><span>${allCaseRows.length} سجل · مرّر داخل القائمة لعرض باقي الجلسات</span></div>${table(['الموكل / الخصم','رقم الدعوى','الموضوع','المحكمة / الدائرة','تاريخ الجلسة','الرول','الحالة',''],compactRows)}</section><div class="v109-detail-slot">${detail}</div></div>`;
 }
 if(page==='announcements'){const q=(window.announcementSearch||'').trim().toLocaleLowerCase('ar');const rows=(db.announcements||[]).filter(a=>!a.archived&&!a.delivered&&(!q||[a.client,a.number,a.court,a.bailiff,a.kind].some(v=>String(v||'').toLocaleLowerCase('ar').includes(q)))).slice().sort((a,b)=>String(a.court||'').localeCompare(String(b.court||''),'ar')||String(a.deliveryDate||'9999-12-31').localeCompare(String(b.deliveryDate||'9999-12-31'))||String(a.client||'').localeCompare(String(b.client||''),'ar'));html=`<div class="pagehead"><div><h1>الإعلانات</h1><div class="sub">الإعلانات مرتبة حسب المحكمة ثم تاريخ التسليم للمحضرين. الإعلان لا ينتقل للأرشيف إلا بعد إثبات الاستلام الفعلي.</div></div>${canManageOffice()||isLimitedStaff()?`<button class="btn goldbtn" onclick="openForm('announcement')">${isLimitedStaff()?'طلب إضافة إعلان':'+ إضافة إعلان'}</button>`:''}</div><div class="toolbar"><input class="search" type="search" placeholder="بحث بالموكل أو رقم الإعلان أو المحكمة أو المحضر..." value="${esc(window.announcementSearch||'')}" oninput="window.announcementSearch=this.value;scheduleSearchRender()"></div>${table(['المحكمة','تاريخ التسليم للمحضرين','الموكل','رقم الإعلان','المحضرين','نوع الإعلان','تاريخ الجلسة','الحالة','الإجراء'],rows.map(a=>{const i=db.announcements.indexOf(a);return `<tr><td>${esc(a.court||'—')}</td><td>${esc(a.deliveryDate||'—')}</td><td>${esc(a.client||'—')}</td><td>${esc(a.number||'—')}</td><td>${esc(a.bailiff||'—')}</td><td>${esc(a.kind||'—')}</td><td>${esc(a.session||'—')}</td><td><span class="pill open">${esc(a.status||'قيد الإعلان')}</span></td><td>${isLimitedStaff()?`<button class="btn light" onclick="editAnnouncement(${i})">طلب تعديل</button> <button class="btn goldbtn" onclick="requestAnnouncementReceived(${i})">طلب اعتماد الاستلام</button>`:isEmployee()?`<button class="btn goldbtn" onclick="requestAnnouncementReceived(${i})">طلب اعتماد الاستلام</button>`:canManageOffice()?`<button class="btn light" onclick="markAnnouncementReceived(${i})">تأكيد الاستلام</button>`:'—'}</td></tr>`}))}`;}
@@ -718,14 +858,14 @@ if(page==='tasks'){
  const taskOpen=taskTotal-taskDone;
  const taskOverdue=taskRows.filter(x=>!taskStatusIsCompletedV10(x.status)&&x.date&&String(x.date).slice(0,10)<today()).length;
  const taskPercent=taskTotal?Math.round(taskDone/taskTotal*100):0;
- const groups={};taskRows.forEach(x=>{const k=String(x.court||'بدون محكمة').trim()||'بدون محكمة';(groups[k]=groups[k]||[]).push(x)});
+ const groups={};taskRows.forEach(x=>{const k=mkTaskCourtKeyV2(x.court);(groups[k]=groups[k]||[]).push(x)});
  const taskFolders=Object.keys(groups).sort((a,b)=>a.localeCompare(b,'ar'));
  html=`<section class="task-workspace" aria-label="إدارة المهام الإدارية">
  <div class="task-hero"><div class="task-hero-copy"><span class="task-eyebrow">MAKTABY WORKSPACE</span><h1>إدارة المهام</h1><p>مساحة موحدة لتنظيم أعمال المكتب ومتابعة المسؤوليات ومواعيد التنفيذ.</p></div><div class="task-hero-actions">${canManageOffice()?'<button class="btn light" onclick="manageBranchesV67()">إدارة الفروع</button>':''}${canManageOffice()||isLimitedStaff()?'<button class="btn goldbtn task-primary-action" onclick="openForm(\'task\')"><span aria-hidden="true">＋</span> إضافة مهمة جديدة</button>':''}</div></div>
  <div class="task-kpis"><article class="task-kpi task-kpi-total"><span class="task-kpi-icon">▤</span><div><small>إجمالي المهام</small><strong>${taskTotal}</strong><em>في نتائج العرض الحالية</em></div></article><article class="task-kpi task-kpi-open"><span class="task-kpi-icon">◷</span><div><small>قيد التنفيذ</small><strong>${taskOpen}</strong><em>تحتاج إلى متابعة</em></div></article><article class="task-kpi task-kpi-late"><span class="task-kpi-icon">!</span><div><small>متأخرة</small><strong>${taskOverdue}</strong><em>تجاوزت تاريخ الاستحقاق</em></div></article><article class="task-kpi task-kpi-done"><span class="task-kpi-icon">✓</span><div><small>منجزة</small><strong>${taskDone}</strong><em>مكتملة أو مؤرشفة</em></div></article></div>
  <section class="task-progress-panel"><div class="task-progress-heading"><div><b>معدل إنجاز المهام</b><small>نسبة المهام المكتملة من إجمالي النتائج</small></div><strong>${taskPercent}%</strong></div><div class="task-progress-track"><i style="width:${taskPercent}%"></i></div></section>
  <section class="task-list-panel"><div class="task-list-heading"><div><h2>المهام حسب المحكمة</h2><p>${taskFolders.length} مجلدات عمل · ${taskTotal} مهمة</p></div><label class="task-search-box"><span aria-hidden="true">⌕</span><input class="search" type="search" aria-label="البحث في المهام" placeholder="ابحث بالمهمة أو الموكل أو المحكمة أو المسؤول..." value="${esc(window.taskSearch||'')}" oninput="window.taskSearch=this.value;scheduleSearchRender()"></label></div>
- ${taskFolders.length?taskFolders.map((court,n)=>{const folderRows=groups[court].slice().sort((a,b)=>String(a.date||'9999-12-31').localeCompare(String(b.date||'9999-12-31')));const folderDone=folderRows.filter(x=>taskStatusIsCompletedV10(x.status)).length;return `<details class="task-folder" ${n===0?'open':''}><summary><span class="task-folder-mark" aria-hidden="true">▰</span><span class="task-folder-name"><b>${esc(court)}</b><small>${folderRows.length} مهمة · ${folderDone} منجزة</small></span><span class="task-folder-count">${folderRows.length}</span><span class="task-folder-chevron" aria-hidden="true">⌄</span></summary><div class="task-folder-content">${canManageOffice()||isLimitedStaff()?`<div class="task-folder-toolbar"><span>قائمة الأعمال المرتبطة بالمحكمة</span><button type="button" class="btn goldbtn" onclick="addTaskForCourtV8(decodeURIComponent('${encodeURIComponent(court)}'))">＋ إضافة مهمة لهذه المحكمة</button></div>`:''}<div class="task-table-scroll">${table(['الاستحقاق','الأولوية','الموكل','تفاصيل المهمة','المصدر','الحالة','المسؤول والإجراءات'],folderRows.map(x=>`<tr><td><span class="task-date">${esc(x.date||'—')}</span></td><td><span class="pill ${x.priority==='عاجلة'?'late':x.priority==='متوسطة'?'open':'done'}">${esc(x.priority||'عادية')}</span></td><td>${esc((Array.isArray(x.clients)&&x.clients.length?x.clients:[x.client]).filter(Boolean).join('، ')||'—')}</td><td class="tasks-task-cell"><b>${esc(x.task||'—')}</b>${x.kind?`<small class="muted">${esc(x.kind)}</small>`:''}</td><td>${esc(x.source||'يدوي')}</td><td><span class="pill ${x.status==='متأخر'?'late':(taskStatusIsCompletedV10(x.status)?'done':'open')}">${esc(x.status)}</span></td><td class="task-row-actions"><span class="task-assignee">${esc(x.assignee||'—')}</span>${db.tasks.includes(x)?`${canManageOffice()||isLimitedStaff()?`<button class="btn light" onclick="editTask(${db.tasks.indexOf(x)})">${isLimitedStaff()?'طلب تعديل':'تعديل'}</button>`:''}${!taskStatusIsCompletedV10(x.status)?(canManageOffice()?`<button class="btn goldbtn" onclick="completeAdminTaskV745(${db.tasks.indexOf(x)})">تم الانتهاء</button>`:isLimitedStaff()?`<button class="btn goldbtn" onclick="requestTaskCompletionV104(${db.tasks.indexOf(x)})">طلب إنهاء</button>`:''):''}`:''}</td></tr>${Array.isArray(x.history)&&x.history.length?`<tr class="task-history-row"><td colspan="7"><details><summary>سجل التعديلات (${x.history.length})</summary>${x.history.slice().reverse().map(h=>`<div class="muted">${esc(h.date||String(h.at||'').slice(0,10))} — ${esc(h.actor||'')} — ${esc(h.action||'')}</div>`).join('')}</details></td></tr>`:''}${x.completionDate||x.completionNote?`<tr class="task-completion-row"><td colspan="7">تاريخ الإنجاز: ${esc(x.completionDate||'—')} <span>·</span> ما تم: ${esc(x.completionNote||'—')}</td></tr>`:''}`))}</div></div></details>`}).join(''):'<div class="task-empty"><span>▤</span><b>لا توجد مهام مطابقة</b><small>جرّب تعديل كلمات البحث أو أضف مهمة جديدة.</small></div>'}
+ ${taskFolders.length?taskFolders.map((court,n)=>{const folderRows=groups[court].slice().sort((a,b)=>String(a.date||'9999-12-31').localeCompare(String(b.date||'9999-12-31')));const folderDone=folderRows.filter(x=>taskStatusIsCompletedV10(x.status)).length;return `<details class="task-folder" ${(n===0||String(court)===String(window.__mkOpenTaskFolder||''))?'open':''}><summary><span class="task-folder-mark" aria-hidden="true">▰</span><span class="task-folder-name"><b>${esc(court)}</b><small>${folderRows.length} مهمة · ${folderDone} منجزة</small></span><span class="task-folder-count">${folderRows.length}</span><span class="task-folder-chevron" aria-hidden="true">⌄</span></summary><div class="task-folder-content">${canManageOffice()||isLimitedStaff()?`<div class="task-folder-toolbar"><span>قائمة الأعمال المرتبطة بالمحكمة</span><button type="button" class="btn goldbtn" onclick="addTaskForCourtV8(decodeURIComponent('${encodeURIComponent(court)}'))">＋ إضافة مهمة لهذه المحكمة</button></div>`:''}<div class="task-table-scroll">${table(['الاستحقاق','الأولوية','الموكل','تفاصيل المهمة','المصدر','الحالة','المسؤول والإجراءات'],folderRows.map(x=>`<tr${x&&x._id?` data-task-id="${esc(String(x._id))}"`:''}><td><span class="task-date">${esc(x.date||'—')}</span></td><td><span class="pill ${x.priority==='عاجلة'?'late':x.priority==='متوسطة'?'open':'done'}">${esc(x.priority||'عادية')}</span></td><td>${esc((Array.isArray(x.clients)&&x.clients.length?x.clients:[x.client]).filter(Boolean).join('، ')||'—')}</td><td class="tasks-task-cell"><b>${esc(x.task||'—')}</b>${x.kind?`<small class="muted">${esc(x.kind)}</small>`:''}</td><td>${esc(x.source||'يدوي')}</td><td><span class="pill ${x.status==='متأخر'?'late':(taskStatusIsCompletedV10(x.status)?'done':'open')}">${esc(x.status)}</span></td><td class="task-row-actions"><span class="task-assignee">${esc(x.assignee||'—')}</span>${db.tasks.includes(x)?`${canManageOffice()||isLimitedStaff()?`<button class="btn light" onclick="editTask(${db.tasks.indexOf(x)})">${isLimitedStaff()?'طلب تعديل':'تعديل'}</button>`:''}${!taskStatusIsCompletedV10(x.status)?(canManageOffice()?`<button class="btn goldbtn" onclick="completeAdminTaskV745(${db.tasks.indexOf(x)})">تم الانتهاء</button>`:isLimitedStaff()?`<button class="btn goldbtn" onclick="requestTaskCompletionV104(${db.tasks.indexOf(x)})">طلب إنهاء</button>`:''):''}`:''}</td></tr>${Array.isArray(x.history)&&x.history.length?`<tr class="task-history-row"><td colspan="7"><details><summary>سجل التعديلات (${x.history.length})</summary>${x.history.slice().reverse().map(h=>`<div class="muted">${esc(h.date||String(h.at||'').slice(0,10))} — ${esc(h.actor||'')} — ${esc(h.action||'')}</div>`).join('')}</details></td></tr>`:''}${x.completionDate||x.completionNote?`<tr class="task-completion-row"><td colspan="7">تاريخ الإنجاز: ${esc(x.completionDate||'—')} <span>·</span> ما تم: ${esc(x.completionNote||'—')}</td></tr>`:''}`))}</div></div></details>`}).join(''):'<div class="task-empty"><span>▤</span><b>لا توجد مهام مطابقة</b><small>جرّب تعديل كلمات البحث أو أضف مهمة جديدة.</small></div>'}
  </section></section>`;
 }
 if(page==='accounts'){let month=window.accountMonth||today().slice(0,7);let rows=(db.cloudExpenses||[]).filter(x=>String(x.date||'').startsWith(month)&&(currentUser?.role!=='employee'||x.employee===currentUser.name||x.enteredBy===currentUser.name));let out=rows.reduce((a,x)=>a+(+x.amount||0),0);html=`<div class="pagehead"><div><h1>مصاريف شركاء النجاح</h1><div class="sub">تفاصيل المصروفات المسجلة حسب الشهر، مع اسم شريك النجاح والموكل وبند الصرف.</div></div><div class="actions"><button class="btn goldbtn" onclick="openForm('expense')">+ تسجيل مصروف</button></div></div><div class="toolbar"><label>الشهر:</label><input type="month" value="${month}" onchange="window.accountMonth=this.value;render()"></div><div class="stats"><div class="card"><div class="statlabel">إجمالي المصروفات للشهر</div><div class="statnum">${out.toLocaleString('en-US')} ج</div></div><div class="card"><div class="statlabel">عدد المصروفات</div><div class="statnum">${rows.length}</div></div></div>${table(['التاريخ','البند','العميل','البيان','المبلغ','شريك النجاح'],rows.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).map(x=>`<tr><td>${esc(x.date)}</td><td>${esc(x.category||'—')}</td><td>${esc(x.client||'—')}</td><td>${esc(x.title||'—')}</td><td>${(+x.amount||0).toLocaleString('en-US')} ج</td><td>${esc(x.employee||'—')}</td></tr>`))}`}
@@ -762,8 +902,6 @@ document.addEventListener('click',function(e){
     if(app)app.innerHTML='<div class="notice">تعذر فتح صفحة الأتعاب: '+esc(String(err&&err.message||err))+'</div>';
   }
 },true);
-
-
 
 /* ===== Legacy UI segment 02 (preserved order) ===== */
 
@@ -1413,7 +1551,7 @@ document.addEventListener('click',function(e){
    $('#app').insertAdjacentHTML('beforeend',html);
    makeAccountsSectionsCollapsibleV10();
  };
- render=function(){priorRender();const c=document.querySelector('[data-page="clients"]');if(c)c.textContent='العملاء';const e=document.querySelector('[data-page="employees"]');if(e)e.textContent='شركاء النجاح';};
+ render=function(){priorRender();const c=document.querySelector('[data-page="clients"]');if(c)c.textContent='العملاء والتوكيلات';const e=document.querySelector('[data-page="employees"]');if(e)e.textContent='شركاء النجاح';};
 })();
 
 
@@ -1438,11 +1576,8 @@ let editingPoaIndex = null;
     // No embedded seed import. Existing local/cloud records remain as loaded.
 
   };
-  const nav=document.querySelector('.nav');
-  if(nav && !nav.querySelector('[data-page="poa"]')){
-    const b=document.createElement('button');b.type='button';b.dataset.page='poa';b.textContent='التوكيلات';nav.insertBefore(b,nav.querySelector('[data-page="tasks"]'));
-    b.onclick=()=>{if(!currentUser)return;page='poa';render();};
-  }
+  // One sidebar entry for both views: the clients button opens the unified screen,
+  // and the POA register stays reachable through the tab bar and the existing page='poa' route.
   const oldRender=render;
   render=function(){
     if(page!=='poa'){oldRender();return;}
@@ -1451,13 +1586,17 @@ let editingPoaIndex = null;
     const list=db.powerOfAttorneys.filter(x=>!q||[x.serial,x.name,x.poaNumber,x.year,x.office,x.notes].some(v=>String(v??'').toLocaleLowerCase('ar').includes(q)))
       .slice().sort((a,b)=>(Number(a.serial)||0)-(Number(b.serial)||0));
     const nextSerial=db.powerOfAttorneys.reduce((m,x)=>Math.max(m,Number(x.serial)||0),0)+1;
-    const rows=list.map(x=>{
+    // Speed: the register renders a page of rows instead of all of them.
+    // Building all 1070 rows produced a 561 KB innerHTML block (~125 ms of parsing).
+    const poaLimit=Math.max(100,Number(window.poaLimit)||200);
+    const shown=list.slice(0,poaLimit);
+    const rows=shown.map(x=>{
       const i=db.powerOfAttorneys.indexOf(x), photos=x.photos||[];
       return `<tr><td>${esc(String(x.serial??''))}</td><td><strong>${esc(x.name||'—')}</strong></td><td>${esc(x.poaNumber||'—')}</td><td>${esc(x.year||'—')}</td><td>${esc(x.office||'—')}</td><td>${esc(x.notes||'—')}</td><td>${photos.length}</td><td class="actions-cell">${canManageOffice()?`<button class="btn light" onclick="editPoaV69(${i})">تعديل</button><button class="btn danger" onclick="archivePoaV87(${i})">حذف</button><button class="btn light" onclick="document.getElementById('poaPhoto_${i}').click()">رفع صورة</button><input id="poaPhoto_${i}" type="file" accept="image/*,application/pdf" style="display:none" onchange="uploadPoaPhotoV69(${i},this)">`:''}${photos.length?`<button class="btn light" onclick="viewPoaPhotosV69(${i})">عرض المرفقات</button>`:''}</td></tr>`;
     });
-    $('#app').innerHTML=`<div class="pagehead"><div><h1>سجل التوكيلات</h1><div class="sub">قاعدة بيانات التوكيلات — ${db.powerOfAttorneys.length.toLocaleString('en-US')} سجل، مع الاحتفاظ بتكرار أرقام المسلسل كسجلات مستقلة.</div></div>${canManageOffice()?`<button class="btn goldbtn" onclick="addPoaV69(${nextSerial})">+ إضافة توكيل</button>`:''}</div><div class="toolbar" style="margin-bottom:12px"><input class="search" type="search" placeholder="ابحث بالاسم أو رقم التوكيل أو السنة أو مكتب التوثيق..." value="${esc(window.poaSearch||'')}" oninput="window.poaSearch=this.value;scheduleSearchRender()"><span class="badge">نتائج البحث: ${list.length}</span><button class="btn light" onclick="exportPoaCsvV69()">تصدير كشف CSV</button></div>${table(['المسلسل','الاسم','رقم التوكيل','السنة / التاريخ','مكتب التوثيق','ملاحظات','المرفقات','الإجراءات'],rows)}`;
+    $('#app').innerHTML=`<div class="pagehead"><div><h1>سجل التوكيلات</h1><div class="sub">قاعدة بيانات التوكيلات — ${db.powerOfAttorneys.length.toLocaleString('en-US')} سجل، مع الاحتفاظ بتكرار أرقام المسلسل كسجلات مستقلة.</div></div>${canManageOffice()?`<button class="btn goldbtn" onclick="addPoaV69(${nextSerial})">+ إضافة توكيل</button>`:''}</div><div class="toolbar" style="margin-bottom:12px"><input class="search" type="search" placeholder="ابحث بالاسم أو رقم التوكيل أو السنة أو مكتب التوثيق..." value="${esc(window.poaSearch||'')}" oninput="window.poaSearch=this.value;window.poaLimit=200;scheduleSearchRender()"><span class="badge">نتائج البحث: ${list.length}</span><button class="btn light" onclick="exportPoaCsvV69()">تصدير كشف CSV</button></div>${table(['المسلسل','الاسم','رقم التوكيل','السنة / التاريخ','مكتب التوثيق','ملاحظات','المرفقات','الإجراءات'],rows)}${list.length>shown.length?`<div style="margin:14px 0;text-align:center"><button class="btn light" type="button" onclick="window.poaLimit=${poaLimit+300};render()">عرض المزيد (${(list.length-shown.length).toLocaleString('en-US')} متبقي)</button></div>`:''}`;
     $('#topTitle').textContent='التوكيلات';
-    document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.page==='poa'));
+    document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.page==='clients'));
   };
   function openPoaEditorV11(index,serial){
     if(!canManageOffice())return;
@@ -1511,7 +1650,6 @@ let editingPoaIndex = null;
     const blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8;'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='سجل_التوكيلات.csv';a.click();URL.revokeObjectURL(a.href);
   };
 })();
-
 /* MAKTABY PRO 10 — exact reference dashboard renderer.
    Keep the established business logic and data model; replace only the dashboard presentation. */
 (function(){
@@ -1872,8 +2010,12 @@ document.addEventListener('click',function(e){
 
     const htmlRows=rows.map(({client:c,index,poas:clientPoas,caseCount})=>{
       const linkedNumbers=clientPoas.slice(0,2).map(p=>p.poaNumber||('مسلسل '+p.serial)).join('، ');
+      // The POA number is what people actually ask for, so it shows under the
+      // client name in the list itself, without opening anything.
+      const allNumbers=clientPoas.map(p=>String(p.poaNumber||'').trim()||('مسلسل '+String(p.serial??''))).filter(Boolean);
+      const numbersLine=allNumbers.length?allNumbers.join(' • '):String(c.powerOfAttorneyNo||'').trim();
       const actions=canManageOffice()?`<button class="btn light" onclick="editClient(${index})">تعديل</button> <button class="btn danger" onclick="archiveClientV87(${index})">نقل للأرشيف</button>`:'—';
-      return `<tr><td><button class="btn light" onclick="openClientProfileByIndexV54(${index})">${esc(c.name)}</button></td><td>${esc(c.phone||'—')}</td><td>${clientPoas.length}</td><td>${esc(linkedNumbers||c.powerOfAttorneyNo||'—')}</td><td>${esc(c.subject||'—')}</td><td>${caseCount}</td><td><button class="btn goldbtn" onclick="openClientProfileByIndexV54(${index})">الملف الموحد</button></td><td>${actions}</td></tr>`;
+      return `<tr><td><button class="btn light" onclick="openClientProfileByIndexV54(${index})">${esc(c.name)}</button>${numbersLine?`<div class="muted" style="font-size:12px;margin-top:3px">توكيل: ${esc(numbersLine)}</div>`:''}</td><td>${esc(c.phone||'—')}</td><td>${clientPoas.length}</td><td>${esc(linkedNumbers||c.powerOfAttorneyNo||'—')}</td><td>${esc(c.subject||'—')}</td><td>${caseCount}</td><td><button class="btn goldbtn" onclick="openClientProfileByIndexV54(${index})">الملف الموحد</button></td><td>${actions}</td></tr>`;
     });
     $('#app').innerHTML=`<div class="pagehead"><div><h1>ملفات الموكلين الموحدة</h1><div class="sub">كل موكل في ملف رئيسي واحد. الحذف ينقل الملف إلى الأرشيف ولا يمسح القضايا أو التوكيلات المرتبطة.</div></div><div class="actions">${canManageOffice()?'<button class="btn light" onclick="page=\'archive\';render()">أرشيف المحذوفات</button><button class="btn goldbtn" onclick="openForm(\'client\')">+ إضافة موكل</button>':''}</div></div><div class="toolbar"><input class="search" type="search" placeholder="بحث بالاسم أو الهاتف أو رقم التوكيل أو مسلسل التوكيل..." value="${esc(window.clientSearchV54||'')}" oninput="window.clientSearchV54=this.value;scheduleSearchRender()"><span class="badge">${rows.length} ملف</span></div>${table(['اسم الموكل','الهاتف','التوكيلات المرتبطة','أرقام التوكيلات','موضوع الموكل','عدد القضايا','فتح الملف','الإجراءات'],htmlRows)}`;
     setV54Page('ملفات الموكلين','clients');
@@ -1886,18 +2028,25 @@ document.addEventListener('click',function(e){
     const c=(db.clients||[]).find(x=>x.name===selectedClientNameV54);if(!c)return;
     const app=$('#app');if(!app||app.querySelector('#clientPoaPanelV73'))return;
     const ps=linkedPoas(c.clientId).slice().sort((a,b)=>(Number(a.serial)||0)-(Number(b.serial)||0));
-    const poaRows=ps.map(p=>{const i=db.powerOfAttorneys.indexOf(p);return `<tr><td>${esc(p.serial??'—')}</td><td>${esc(p.name||'—')}</td><td>${esc(p.poaNumber||'—')}</td><td>${esc(p.year||'—')}</td><td>${esc(p.office||'—')}</td><td>${(p.photos||[]).length}</td><td>${canManageOffice()?`<button class="btn light" onclick="unlinkPoaFromClientV73(${i})">إلغاء الربط</button>`:'—'}</td></tr>`;});
-    const unlinked=(db.powerOfAttorneys||[]).filter(p=>!p.clientId&&norm(p.name)===norm(c.name));
+    window.copyPoaNumberV90=function(txt){try{navigator.clipboard.writeText(txt).then(()=>alert('تم نسخ رقم التوكيل: '+txt),()=>prompt('انسخ رقم التوكيل:',txt));}catch(_){prompt('انسخ رقم التوكيل:',txt);}};
+    const poaRows=ps.map(p=>{const i=db.powerOfAttorneys.indexOf(p);return `<tr><td>${esc(p.serial??'—')}</td><td>${esc(p.name||'—')}</td><td><strong style="font-size:15px">${esc(p.poaNumber||'—')}</strong>${p.poaNumber?` <button class="btn light" onclick="copyPoaNumberV90(${JSON.stringify(String(p.poaNumber)).replace(/"/g,'&quot;')})">نسخ</button>`:''}</td><td>${esc(p.year||'—')}</td><td>${esc(p.office||'—')}</td><td>${(p.photos||[]).length}</td><td>${canManageOffice()?`<button class="btn light" onclick="unlinkPoaFromClientV73(${i})">إلغاء الربط</button>`:'—'}</td></tr>`;});
+    const unlinked=(db.powerOfAttorneys||[]).filter(p=>{const lc=clientById(p.clientId);return (!p.clientId||!lc)&&norm(p.name)===norm(c.name);});
     const panel=document.createElement('section');panel.id='clientPoaPanelV73';panel.className='panel';panel.style.marginBottom='16px';
-    panel.innerHTML=`<div class="pagehead"><div><h3>التوكيلات المرتبطة بالموكل</h3><div class="sub">التوكيلات المرتبطة بهذا الملف: ${ps.length}. كل سجل توكيل يظل مستقلًا حتى عند تكرار الرقم أو الاسم.</div></div><div class="actions">${canManageOffice()?`<button class="btn goldbtn" onclick="page='poa';render()">فتح سجل التوكيلات لربط سجل</button>`:''}</div></div>${unlinked.length?`<div class="notice">وجدنا ${unlinked.length} سجل توكيل غير مرتبط بنفس اسم الموكل. راجعها واربط الصحيح يدويًا من سجل التوكيلات؛ لم نربطها تلقائيًا.</div>`:''}${ps.length?table(['المسلسل','اسم صاحب التوكيل','رقم التوكيل','التاريخ / السنة','مكتب التوثيق','المرفقات','الإجراء'],poaRows):'<div class="empty">لا توجد توكيلات مرتبطة بهذا الموكل حتى الآن. يمكنك ربطها من سجل التوكيلات.</div>'}`;
+    const numsLine=ps.map(p=>String(p.poaNumber||'').trim()).filter(Boolean);
+    panel.innerHTML=`<div class="pagehead"><div><h3>التوكيلات المرتبطة بالموكل</h3><div class="sub">التوكيلات المرتبطة بهذا الملف: ${ps.length}. كل سجل توكيل يظل مستقلًا حتى عند تكرار الرقم أو الاسم.</div>${numsLine.length?`<div style="margin-top:8px"><b style="font-size:14px">رقم التوكيل:</b> <span style="font-size:30px;font-weight:800;letter-spacing:1px;line-height:1.1">${esc(numsLine.join(' / '))}</span> <button class="btn light" onclick="copyPoaNumberV90(${JSON.stringify(numsLine.join(' / ')).replace(/"/g,'&quot;')})">نسخ الرقم</button></div>`:''}</div><div class="actions">${canManageOffice()?`<button class="btn goldbtn" onclick="page='poa';render()">فتح سجل التوكيلات لربط سجل</button>`:''}</div></div>${unlinked.length?`<div class="notice">وجدنا ${unlinked.length} سجل توكيل غير مرتبط بنفس اسم الموكل. راجعها واربط الصحيح يدويًا من سجل التوكيلات؛ لم نربطها تلقائيًا.</div>`:''}${ps.length?table(['المسلسل','اسم صاحب التوكيل','رقم التوكيل','التاريخ / السنة','مكتب التوثيق','المرفقات','الإجراء'],poaRows):'<div class="empty">لا توجد توكيلات مرتبطة بهذا الموكل حتى الآن. يمكنك ربطها من سجل التوكيلات.</div>'}`;
     app.appendChild(panel);
   };
 
   // Enhance the existing POA register with current client link status and a safe manual link action.
   const priorRender=render;
+  // One screen, two tabs: the clients dossier and the POA register are the same
+  // subject from two angles, so both pages now carry the same tab bar.
+  const mkTabsBarV90=()=>{const nc=(db.clients||[]).length,np=(db.powerOfAttorneys||[]).length;
+    return `<div id="mkClientsPoaTabsV90" class="toolbar" style="gap:8px;margin-bottom:12px;align-items:center"><button type="button" class="btn ${page==='clients'?'goldbtn':'light'}" onclick="page='clients';render()">العملاء (${nc})</button><button type="button" class="btn ${page==='poa'?'goldbtn':'light'}" onclick="page='poa';render()">التوكيلات (${np})</button><span class="muted" style="margin-inline-start:auto">شاشة واحدة — تبويبان</span></div>`;};
   render=function(){
     priorRender();
     if(page!=='poa')return;
+    const tabsHost=$('#app');
     const tableEl=$('#app table');if(!tableEl)return;
     const head=tableEl.querySelector('thead tr');if(head&&!head.querySelector('[data-v73="client"]')){const th=document.createElement('th');th.dataset.v73='client';th.textContent='ملف الموكل';head.appendChild(th);}
     const q=norm(window.poaSearch||'');
@@ -1905,8 +2054,18 @@ document.addEventListener('click',function(e){
     [...tableEl.querySelectorAll('tbody tr')].forEach((tr,i)=>{
       const p=visible[i];if(!p||tr.querySelector('[data-v73="client"]'))return;
       const td=document.createElement('td');td.dataset.v73='client';const client=clientById(p.clientId);
+      const nmClient=client||(db.clients||[]).find(x=>norm(x.name)===norm(p.name));
+      const numCell=tr.cells[2];
+      if(numCell&&nmClient&&!numCell.querySelector('[data-v90="nm"]')){const d2=document.createElement('div');d2.dataset.v90='nm';d2.className='muted';d2.style.cssText='font-size:11px;margin-top:2px;white-space:nowrap';d2.textContent='الموكل: '+nmClient.name;numCell.appendChild(d2);}
       if(client){td.innerHTML=`<button class="btn light" onclick="openLinkedClientV73(${JSON.stringify(client.clientId).replace(/"/g,'&quot;')})">${esc(client.name)}</button>${canManageOffice()?`<button class="btn light" style="margin-inline-start:4px" onclick="linkPoaToClientV73(${db.powerOfAttorneys.indexOf(p)})">تغيير</button>`:''}`;}
-      else td.innerHTML=`<span class="pill open">غير مرتبط</span> ${canManageOffice()?`<button class="btn goldbtn" onclick="linkPoaToClientV73(${db.powerOfAttorneys.indexOf(p)})">ربط بموكل</button>`:''}`;
+      else{
+        // UI-only name fallback: records whose stored clientId no longer resolves are
+        // still identifiable when the name matches a client. Nothing is written here;
+        // the existing link action does the write when the office manager confirms.
+        const byName=(db.clients||[]).find(x=>norm(x.name)===norm(p.name));
+        if(byName){td.innerHTML=`<span class="pill open">مطابقة بالاسم</span> <button class="btn light" onclick="openLinkedClientV73(${JSON.stringify(byName.clientId).replace(/"/g,'&quot;')})">${esc(byName.name)}</button>${canManageOffice()?`<button class="btn goldbtn" style="margin-inline-start:4px" onclick="linkPoaToClientV73(${db.powerOfAttorneys.indexOf(p)})">ربط</button>`:''}`;}
+        else td.innerHTML=`<span class="pill open">غير مربوط</span> ${canManageOffice()?`<button class="btn goldbtn" onclick="linkPoaToClientV73(${db.powerOfAttorneys.indexOf(p)})">ربط بموكل</button>`:''}`;
+      }
       tr.appendChild(td);
     });
   };
@@ -2491,6 +2650,10 @@ window.purgeArchivedRecordV87=async(type,i)=>{if(!canManageOffice())return;const
     if(document.querySelector('#modal.show')){window.__maktabyCloudRefreshPending=true;return;}
     refreshInFlight=true;
     try{
+      // Cheap revision check first: download the office state only when the server
+      // actually moved. A quiet poll now costs a few KB instead of the whole state.
+      const stale=(typeof mkStateIsStale==='function')?await mkStateIsStale():true;
+      if(!stale){lastSuccessfulSync=Date.now();status('متصل ومتزامن ✓');return;}
       status('جارٍ تحديث البيانات من السحابة…');
       await loadCloudState();
       lastSuccessfulSync=Date.now();
@@ -2553,9 +2716,8 @@ window.purgeArchivedRecordV87=async(type,i)=>{if(!canManageOffice())return;const
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)queueRefresh('app-visible',100);});
   window.addEventListener('focus',()=>queueRefresh('window-focus',100));
   // Expose a harmless diagnostic for support; it contains no client or financial data.
-  window.MAKTABY_SYNC_DIAGNOSTICS=()=>({version:SYNC_VERSION,online:navigator.onLine,lastSuccessfulSync:lastSuccessfulSync?new Date(lastSuccessfulSync).toISOString():null,realtimeActive:!!realtimeChannel});
+  window.MAKTABY_SYNC_DIAGNOSTICS=()=>({version:SYNC_VERSION,online:navigator.onLine,lastSuccessfulSync:lastSuccessfulSync?new Date(lastSuccessfulSync).toISOString():null,realtimeActive:!!realtimeChannel,freshnessProbe:typeof __mkMarkerSignature==='function'?__mkMarkerSignature(__mkSyncMarkers):null,skippedFullLoads:typeof __mkMarkerSkips==='number'?__mkMarkerSkips:null});
 })();
-
 
 /* ===== Legacy UI segment 15 (preserved order) ===== */
 
@@ -2570,7 +2732,7 @@ window.purgeArchivedRecordV87=async(type,i)=>{if(!canManageOffice())return;const
   };
   wrap('reviewApproval',(id)=>'approval:'+id);
   wrap('reviewEmployeeExpenseV54',(id)=>'expense:'+id);
-  window.MAKTABY_PRO_VERSION='10.13.0';
+  window.MAKTABY_PRO_VERSION='13.0.0';
 })();
 
 
@@ -2647,9 +2809,8 @@ window.purgeArchivedRecordV87=async(type,i)=>{if(!canManageOffice())return;const
    if(x){e.preventDefault();e.stopImmediatePropagation();await reviewExpense(x.dataset.expenseReviewId,x.dataset.expenseApprove==='1',x);}
  },true);
  window.MAKTABY_APPROVALS_V931={refresh:async()=>{await fetchRequests();render()},review};
- window.MAKTABY_PRO_VERSION='10.13.0';
+ window.MAKTABY_PRO_VERSION='13.0.0';
 })();
-
 
 
 /* MAKTABY 9.5.1 — FINAL INLINE SESSION EDIT GUARD.
@@ -2696,248 +2857,6 @@ window.purgeArchivedRecordV87=async(type,i)=>{if(!canManageOffice())return;const
  window.MAKTABY_SESSION_EDIT_GUARD={active:sessionEditorIsActive};
 })();
 
-
-/* MAKTABY 9.5.1 maintenance additions: court-grouped enumerations,
-   admin-only agreement voiding, bonus approval workflow and payroll deductions.
-   Payroll data is stored in the existing office_financial_state JSON record. */
-(()=>{'use strict';
- const cashV951=n=>(Number(n)||0).toLocaleString('en-EG',{minimumFractionDigits:2,maximumFractionDigits:2})+' ج.م';
- const escV951=s=>esc(String(s??''));
- const ensurePayroll=()=>{db.payrollSettings=Array.isArray(db.payrollSettings)?db.payrollSettings:[];db.payrollEntries=Array.isArray(db.payrollEntries)?db.payrollEntries:[];};
- const isActiveAgreement=a=>!a.deletedAt&&!a.voidedAt;
-
- // Keep the agreement ledger auditable: admin-only soft deletion, never erase receipts.
- const oldRenderFees=window.renderFeesV712;
- if(typeof oldRenderFees==='function'){
-   window.feeDeleteAgreementV951=async id=>{
-     if(!isAdmin()){alert('إلغاء اتفاق الأتعاب متاح للأدمن فقط.');return;}
-     const a=(db.clientFeeAgreements||[]).find(x=>String(x.id)===String(id));if(!a||!isActiveAgreement(a))return;
-     const previous={...a};const paid=(db.clientFeePayments||[]).filter(x=>String(x.agreementId)===String(id)).reduce((n,x)=>n+(Number(x.amount)||0),0);
-     const reason=prompt('سبب إلغاء / أرشفة الاتفاق. ستظل الدفعات محفوظة ولن تُحذف:', '');if(reason===null)return;if(!reason.trim())return alert('سبب الإلغاء مطلوب للتوثيق.');
-     if(!confirm('تأكيد إلغاء الاتفاق؟ سيتم استبعاده من إجماليات الاتفاقات النشطة مع الاحتفاظ بكل الدفعات وسجل الاتفاق. إجمالي الدفعات المرتبطة: '+cashV951(paid)))return;
-     a.deletedAt=new Date().toISOString();a.deletedBy=currentUser?.name||'admin';a.deleteReason=reason.trim();a.status='voided';
-     try{await window.MAKTABY_PERSIST_FEES_V951();window.renderFeesV712();alert('تم إلغاء الاتفاق مع الاحتفاظ بسجل الدفعات.');}catch(e){Object.keys(a).forEach(k=>delete a[k]);Object.assign(a,previous);alert('تعذر حفظ الإلغاء: '+e.message);}
-   };
-   // Replace the fee renderer without changing its existing receipt/payment logic.
-   window.renderFeesV712=async function(){
-     const all=db.clientFeeAgreements||[],active=all.filter(isActiveAgreement),archived=all.filter(a=>!isActiveAgreement(a));
-     const original=window.MAKTABY_ORIGINAL_FEE_RENDER_V951;
-     if(!original)return;
-     const before=all.slice();
-     db.clientFeeAgreements=active;
-     try{await original();}finally{db.clientFeeAgreements=before;}
-     if(page!=='clientfees')return;
-     const app=document.getElementById('app');if(!app)return;
-     if(isAdmin()){
-       const body=archived.map(a=>{const paid=(db.clientFeePayments||[]).filter(p=>String(p.agreementId)===String(a.id)).reduce((n,p)=>n+(Number(p.amount)||0),0);return `<tr><td>${escV951(a.client)}</td><td>${escV951(a.caseNumber||'—')}</td><td>${cashV951(a.total)}</td><td>${cashV951(paid)}</td><td>${escV951(a.deletedAt||a.voidedAt||'—')}</td><td>${escV951(a.deletedBy||'—')}</td><td>${escV951(a.deleteReason||'—')}</td></tr>`;}).join('');
-       app.insertAdjacentHTML('beforeend',`<details class="panel" style="margin-top:16px"><summary style="cursor:pointer;font-weight:800">اتفاقات ملغاة / مؤرشفة (${archived.length}) — محفوظة للمراجعة</summary>${table(['الموكل','رقم القضية','قيمة الاتفاق','الدفعات المحفوظة','تاريخ الإلغاء','بواسطة','السبب'],body)}</details>`);
-       const rows=app.querySelectorAll('tbody tr');
-       // Add the action only to active agreement rows, matching the visible agreement ID order.
-       const activeSorted=active.filter(a=>{const q=(window.clientFeesQuery||'').trim().toLocaleLowerCase('ar');return !q||[a.client,a.description,a.caseNumber].some(v=>String(v||'').toLocaleLowerCase('ar').includes(q));}).sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
-       const feeTable=app.querySelector('section.panel table');
-       if(feeTable){const trs=[...feeTable.querySelectorAll('tbody tr')];trs.forEach((tr,i)=>{const a=activeSorted[i];if(!a)return;const cell=tr.querySelector('td:last-child');if(cell)cell.insertAdjacentHTML('beforeend',` <button class="btn danger" onclick="feeDeleteAgreementV951('${String(a.id).replace(/'/g,'')}')">إلغاء</button>`);});}
-     }
-   };
-   window.MAKTABY_ORIGINAL_FEE_RENDER_V951=oldRenderFees;
-   window.MAKTABY_PERSIST_FEES_V951=async()=>{
-     if(!canManageOffice())throw new Error('لا توجد صلاحية لحفظ الحسابات.');
-     await persistFinancialStateAtomic(db,'تعذر حفظ اتفاق الأتعاب');
-   };
- }
-
- // Payroll persistence uses the already-existing financial JSON record; no destructive schema migration.
- window.persistPayrollV951=async()=>{
-   if(!isAdmin())throw new Error('إدارة الرواتب متاحة للمدير الرئيسي فقط حتى اكتمال التحقق من صلاحيات قاعدة البيانات.');
-   ensurePayroll();
-   await persistFinancialStateAtomic(db,'تعذر حفظ الرواتب والخصومات');
- };
- window.setEmployeeSalaryV951=async employeeId=>{
-   if(!isAdmin())return alert('تعديل الراتب الأساسي متاح للمدير الرئيسي فقط.');ensurePayroll();const e=(db.employees||[]).find(x=>String(x.id)===String(employeeId));if(!e)return;
-   const old=db.payrollSettings.find(x=>String(x.employeeId)===String(employeeId));const raw=prompt('الراتب الشهري الأساسي للموظف: '+e.name,String(old?.monthlySalary??''));if(raw===null)return;const amount=Number(raw);if(!Number.isFinite(amount)||amount<0)return alert('أدخل راتبًا صحيحًا غير سالب.');
-   const row={id:'salary-'+String(employeeId),employeeId:String(employeeId),employeeName:e.name,monthlySalary:amount,updatedAt:new Date().toISOString(),updatedBy:currentUser.name};const oldSnapshot=old?{...old}:null;if(old)Object.assign(old,row);else db.payrollSettings.push(row);
-   try{await persistPayrollV951();render();alert('تم حفظ الراتب الأساسي.');}catch(err){if(old&&oldSnapshot)Object.assign(old,oldSnapshot);else db.payrollSettings=db.payrollSettings.filter(x=>String(x.employeeId)!==String(employeeId));alert('تعذر حفظ الراتب؛ أُعيدت البيانات المعروضة إلى حالتها السابقة: '+err.message);}
- };
- window.addPayrollDeductionV951=async()=>{
-   if(!isAdmin())return alert('تسجيل خصم الراتب متاح للمدير الرئيسي فقط.');ensurePayroll();const employeeId=document.getElementById('payEmployeeV951')?.value;const e=(db.employees||[]).find(x=>String(x.id)===String(employeeId));if(!e)return alert('اختر الموظف.');
-   const month=document.getElementById('payMonthV951')?.value||today().slice(0,7),type=document.getElementById('deductionTypeV951')?.value,raw=document.getElementById('deductionAmountV951')?.value,reason=document.getElementById('deductionReasonV951')?.value.trim();const val=Number(raw);if(!Number.isFinite(val)||val<=0||!reason)return alert('أدخل قيمة الخصم وسببه.');
-   const setting=db.payrollSettings.find(x=>String(x.employeeId)===String(employeeId));if(!setting)return alert('حدد الراتب الشهري للموظف أولًا.');
-   const amount=type==='days'?setting.monthlySalary/30*val:val;if(type==='days'&&val>30)return alert('خصم الأيام لا يمكن أن يتجاوز 30 يومًا في الشهر.');const approvedBonus=(db.approvalRequests||[]).filter(x=>x.request_type==='bonus_request'&&x.status==='approved'&&String(x.payload?.employeeId||x.requested_by)===String(employeeId)&&(x.payload?.month||String(x.created_at||'').slice(0,7))===month).reduce((n,x)=>n+(Number(x.payload?.approvedAmount)||0),0);const alreadyDeducted=db.payrollEntries.filter(x=>String(x.employeeId)===String(employeeId)&&x.month===month&&x.kind==='deduction').reduce((n,x)=>n+(Number(x.amount)||0),0);const available=Math.max(0,Number(setting.monthlySalary||0)+approvedBonus-alreadyDeducted);if(amount>available+0.00001)return alert('قيمة الخصم تتجاوز صافي المستحق المتاح لهذا الشهر: '+cashV951(available));
-   const deductionRow={id:'ded-'+(globalThis.crypto?.randomUUID?.()||Date.now()),employeeId:String(employeeId),employeeName:e.name,month,kind:'deduction',deductionType:type,inputValue:val,amount,reason,createdAt:new Date().toISOString(),createdBy:currentUser.name};db.payrollEntries.push(deductionRow);
-   try{await persistPayrollV951();render();alert('تم تسجيل الخصم للشهر المحدد: '+cashV951(amount));}catch(err){db.payrollEntries=db.payrollEntries.filter(x=>x.id!==deductionRow.id);alert('تعذر حفظ الخصم؛ لم يُترك في البيانات المحلية: '+err.message);}
- };
- window.submitBonusRequestV951=async()=>{
-   if(!currentUser?.id||!isEmployee())return alert('إرسال طلب البونص متاح لحساب الموظف فقط.');const amount=Number(document.getElementById('bonusAmountV951')?.value||0),days=Number(document.getElementById('bonusDaysV104')?.value||0),reason=document.getElementById('bonusReasonV951')?.value.trim();if((!Number.isFinite(amount)||amount<0)||(!Number.isFinite(days)||days<0)||(!amount&&!days)||days>30||!reason)return alert('أدخل مبلغًا أو أيامًا أو الاثنين معًا، بحد أقصى 30 يومًا، مع توضيح السبب.');
-   if(window.__bonusSubmitBusyV951)return;window.__bonusSubmitBusyV951=true;const btn=document.querySelector('[data-bonus-submit]');if(btn)btn.disabled=true;
-   try{
-     const {data:{user},error:ue}=await sb.auth.getUser();
-     if(ue||!user?.id)throw ue||new Error('تعذر تحديد حساب الموظف. سجّل الخروج ثم الدخول مرة أخرى.');
-     const pending=await sb.from('approval_requests').select('id').eq('requested_by',user.id).eq('request_type','bonus_request').eq('status','pending').limit(1);
-     if(pending.error){const e=pending.error;throw new Error('تعذر التحقق من الطلبات السابقة. لم نرسل طلبًا جديدًا منعًا للتكرار. '+e.message+' [Code: '+(e.code||'—')+'] '+(e.details||'')+' '+(e.hint||''));}
-     if(pending.data?.length)return alert('لديك بالفعل طلب بونص قيد المراجعة. انتظر قرار الإدارة قبل إرسال طلب جديد.');
-     const payload={amount,days,approvedAmount:0,approvedDays:0,reason,month:today().slice(0,7),employeeId:user.id,employeeName:currentUser.name,bonusType:amount&&days?'money_and_days':days?'days':'money'};
-     const {data:created,error}=await sb.from('approval_requests').insert({requested_by:user.id,requested_by_name:currentUser.name,request_type:'bonus_request',payload,status:'pending'}).select('id').single();
-     if(error){const code=error.code||'';let hint='';if(code==='42501'||/row-level security|permission denied/i.test(error.message||''))hint='السبب المرجح: سياسة RLS أو صلاحية INSERT على جدول approval_requests؛ يلزم مراجعة سياسة السماح للموظف بإرسال طلبه الشخصي من النوع bonus_request.';else if(code==='23514')hint='السبب المرجح: قيد CHECK في قاعدة البيانات لا يسمح بالقيمة bonus_request أو ببنية الطلب.';else if(code==='42703'||code==='PGRST204')hint='يوجد اختلاف بين أعمدة الجدول والكود المنشور.';throw new Error((error.message||'فشل INSERT')+' [Code: '+(code||'غير متاح')+'] '+(error.details||'')+' '+(error.hint||'')+' '+hint);}
-     if(!created?.id)throw new Error('لم تؤكد قاعدة البيانات إنشاء الطلب؛ لم يتم مسح بيانات النموذج.');
-     const history=document.getElementById('myBonusRequestsV951');if(history)history.textContent='تم إرسال الطلب بنجاح، وهو الآن قيد مراجعة الإدارة. رقم الطلب: '+created.id+' — لن يتغير الراتب قبل الاعتماد.';
-     const a=document.getElementById('bonusAmountV951'),d=document.getElementById('bonusDaysV104'),r=document.getElementById('bonusReasonV951');if(a)a.value='';if(d)d.value='';if(r)r.value='';
-     alert('تم إرسال طلب البونص للمدير. رقم الطلب: '+created.id+' — لن يدخل الراتب إلا بعد الاعتماد.');
-   }catch(e){console.error('MAKTABY bonus request submission failed',e);alert('تعذر إرسال طلب البونص: '+(e.message||String(e))+'\n\nلم يتم تغيير الراتب أو إنشاء حركة مالية. احتفظ بالمبلغ والسبب، وأرسل كود الخطأ للإدارة الفنية إذا استمر العطل.');}
-   finally{window.__bonusSubmitBusyV951=false;if(btn)btn.disabled=false;}
- };
- window.addBonusForEmployeeV951=async()=>{
-   if(!isAdmin())return alert('إضافة بونص مباشر متاحة للمدير الرئيسي فقط.');
-   if(window.__bonusAdminBusyV951)return;
-   const employeeId=document.getElementById('adminBonusEmployeeV951')?.value;
-   const employee=(db.employees||[]).find(e=>String(e.id)===String(employeeId));
-   const amount=Number(document.getElementById('adminBonusAmountV951')?.value);
-   const reason=String(document.getElementById('adminBonusReasonV951')?.value||'').trim();
-   const month=document.getElementById('adminBonusMonthV951')?.value||today().slice(0,7);
-   if(!employee)return alert('اختر الموظف المستحق للبونص.');
-   if(!Number.isFinite(amount)||amount<=0)return alert('أدخل مبلغ بونص صحيحًا أكبر من صفر.');
-   if(!reason)return alert('اكتب سبب منح البونص.');
-   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return alert('اختر شهرًا صحيحًا.');
-   if(!confirm(`تأكيد إضافة بونص ${cashV951(amount)} للموظف ${employee.name} عن شهر ${month}؟ سيضاف للمستحقات فور اعتماده.`))return;
-   window.__bonusAdminBusyV951=true;const btn=document.querySelector('[data-admin-bonus-submit]');if(btn)btn.disabled=true;
-   try{
-     const {data:{user},error:authError}=await sb.auth.getUser();if(authError||!user?.id)throw authError||new Error('تعذر التحقق من حساب المدير.');
-     // Read existing direct grants for this employee/month and block an exact repeat.
-     // This is a safety preflight; the database status guard below remains the final approval guard.
-     const {data:existing,error:existingError}=await sb.from('approval_requests').select('id,status,payload').eq('request_type','bonus_request').eq('payload->>employeeId',String(employee.id)).eq('payload->>month',month).eq('payload->>managerGranted','true').in('status',['pending','approved']).limit(100);
-     if(existingError)throw new Error('تعذر التحقق من منح بونص سابق؛ لم يتم إنشاء طلب جديد: '+existingError.message);
-     const duplicate=(existing||[]).find(x=>Number(x.payload?.amount)===amount&&String(x.payload?.reason||'').trim()===reason);
-     if(duplicate)throw new Error(`يوجد بالفعل بونص مباشر مطابق لهذا الموظف والشهر (${duplicate.status==='approved'?'معتمد':'قيد المراجعة'}). لن نكرر إضافته. إذا كانت مكافأة أخرى مستقلة، سجّل سببًا يميزها بوضوح.`);
-     const payload={amount,approvedAmount:amount,reason,month,employeeId:String(employee.id),employeeName:employee.name,managerGranted:true,grantedBy:currentUser.name,grantedAt:new Date().toISOString()};
-     // Create a pending audit row first, then approve it using the existing guarded review flow.
-     const {data:created,error:insertError}=await sb.from('approval_requests').insert({requested_by:user.id,requested_by_name:currentUser.name,request_type:'bonus_request',payload,status:'pending'}).select('id').single();
-     if(insertError)throw insertError;
-     const {data:approved,error:updateError}=await sb.from('approval_requests').update({status:'approved',reviewed_by:user.id,reviewed_by_name:currentUser.name,reviewed_at:new Date().toISOString(),review_note:'منح مباشر من المدير',payload}).eq('id',created.id).eq('status','pending').select('id');
-     if(updateError||!approved?.length){await loadCloudState();throw new Error('تم تسجيل طلب البونص لكنه لم يعتمد تلقائيًا؛ ستجده ضمن الطلبات المعلقة ويمكن اعتماده من نفس الشاشة. '+(updateError?.message||''));}
-     await loadCloudState();alert('تمت إضافة البونص واعتماده للموظف، وسيظهر ضمن مستحقات الشهر المحدد.');
-   }catch(e){alert('تعذر إضافة البونص: '+e.message);}finally{window.__bonusAdminBusyV951=false;if(btn)btn.disabled=false;}
- };
- window.__bonusReviewLocksV951=window.__bonusReviewLocksV951||new Set();
- window.reviewBonusRequestV951=async(id,approve)=>{
-   if(!isAdmin())return alert('اعتماد البونص متاح للمدير الرئيسي فقط.');
-   const key=String(id||'');
-   if(!key)return alert('رقم طلب البونص غير صالح.');
-   if(window.__bonusReviewLocksV951.has(key))return;
-   window.__bonusReviewLocksV951.add(key);
-   try{
-     // Always re-read the row from the database; never approve from a stale UI snapshot.
-     const {data:req,error:readError}=await sb.from('approval_requests').select('id,requested_by,requested_by_name,request_type,payload,status,created_at').eq('id',key).maybeSingle();
-     if(readError)throw new Error('تعذر إعادة قراءة الطلب من قاعدة البيانات؛ لم يتم اتخاذ أي إجراء: '+readError.message);
-     if(!req||req.request_type!=='bonus_request')throw new Error('طلب البونص غير موجود أو نوعه غير صحيح.');
-     if(req.status!=='pending')throw new Error('هذا الطلب لم يعد معلقًا؛ ربما تمت معالجته من مستخدم آخر.');
-     const p=req.payload||{};
-     const month=String(p.month||String(req.created_at||'').slice(0,7));
-     if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw new Error('شهر الطلب غير صحيح؛ أوقفنا الاعتماد لحين مراجعته.');
-     const requestedAmount=Number(p.amount||0),requestedDays=Number(p.days||0);
-     if(!Number.isFinite(requestedAmount)||requestedAmount<0||!Number.isFinite(requestedDays)||requestedDays<0||(!requestedAmount&&!requestedDays)||requestedDays>30)throw new Error('بيانات مبلغ/أيام البونص غير صحيحة؛ لم يتم الاعتماد.');
-     const managerGranted=p.managerGranted===true||p.managerGranted==='true';
-     if(managerGranted&&!isAdmin())throw new Error('منح البونص المباشر لا يعتمده إلا المدير الرئيسي.');
-     if(!managerGranted&&String(p.employeeId||'')!==String(req.requested_by||''))throw new Error('هوية الموظف داخل الطلب لا تطابق صاحب الطلب؛ تم إيقاف الاعتماد للمراجعة.');
-     const employee=(db.employees||[]).find(e=>String(e.id)===String(p.employeeId||req.requested_by));
-     if(!employee)throw new Error('الموظف المرتبط بالطلب غير موجود في سجل الموظفين.');
-     let approvedAmount=0,approvedDays=0,reason='';
-     if(approve){
-       const raw=prompt('المبلغ المالي المعتمد بالجنيه (صفر إذا لا يوجد):',String(requestedAmount));
-       if(raw===null)return;approvedAmount=Number(raw);
-       const rawDays=prompt('أيام البونص المعتمدة (صفر إذا لا توجد):',String(requestedDays));
-       if(rawDays===null)return;approvedDays=Number(rawDays);
-       if(!Number.isFinite(approvedAmount)||approvedAmount<0||!Number.isFinite(approvedDays)||approvedDays<0||approvedDays>30||(!approvedAmount&&!approvedDays))return alert('يجب اعتماد مبلغ أو أيام صحيحة.');
-       reason=prompt('ملاحظة الاعتماد (اختياري):','')||'';
-     }else{
-       reason=prompt('سبب رفض طلب البونص (إجباري):','');
-       if(reason===null)return;
-       if(!reason.trim())return alert('سبب الرفض مطلوب.');
-     }
-     const reviewedAt=new Date().toISOString();
-     const finalPayload=approve?{...p,month,approvedAmount,approvedDays,approvedAt:reviewedAt,approvedBy:currentUser.name}:{...p,month};
-     // The status predicate is the final optimistic lock: only one reviewer can win.
-     const {data,error}=await sb.from('approval_requests').update({status:approve?'approved':'rejected',reviewed_by:currentUser.id,reviewed_by_name:currentUser.name,reviewed_at:reviewedAt,review_note:reason.trim(),payload:finalPayload}).eq('id',key).eq('status','pending').select('id');
-     if(error)throw error;
-     if(!data?.length)throw new Error('سبق أن عالج مستخدم آخر هذا الطلب؛ لم يتم تكرار الاعتماد.');
-     await loadCloudState();
-     alert(approve?'تم اعتماد البونص نهائيًا وسيُحتسب في مستحقات الشهر.':'تم رفض طلب البونص مع حفظ سبب الرفض.');
-   }catch(e){alert('تعذر معالجة طلب البونص: '+e.message);}
-   finally{window.__bonusReviewLocksV951.delete(key);}
- };
-
- window.createSessionFromIncomeV1=async index=>{
-   if(!canManageOffice())return alert('تحديد جلسة من الوارد متاح للمدير فقط.');const tx=db.transactions[index];if(!tx||tx.kind!=='وارد')return;
-   const sourceId=tx.id||('tx-'+index+'-'+tx.date+'-'+tx.amount);const already=db.cases.find(c=>String(c.caseId||c.id)===String(tx.linkedCaseId||'')||String(c.sourceTransactionId||'')===String(sourceId));if(already){tx.linkedCaseId=already.caseId||already.id;localStorage.setItem(STORAGE_KEY,JSON.stringify(db));return alert('تم ترحيل هذه الحركة بالفعل إلى الجلسات: '+(already.number||''));}
-   const number=prompt('رقم الدعوى:','');if(number===null)return;if(!number.trim())return alert('رقم الدعوى مطلوب.');const court=prompt('اسم المحكمة / الدائرة:','');if(court===null)return;if(!court.trim())return alert('اسم المحكمة مطلوب.');const date=prompt('تاريخ الجلسة YYYY-MM-DD:',today());if(date===null)return;if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return alert('صيغة التاريخ غير صحيحة.');const caseType=prompt('نوع الدعوى (اختياري):','')||'';const opponent=prompt('اسم الخصم (اختياري):','')||'';
-   const rec={caseId:'case-'+(globalThis.crypto?.randomUUID?.()||Date.now()),sourceTransactionId:sourceId,client:tx.client||'',number:number.trim(),court:court.trim(),date,caseType,opponent,action:tx.title||'',result:'',adjournment:'',history:[],archived:false};db.cases.push(rec);tx.linkedCaseId=rec.caseId;
-   try{localStorage.setItem(STORAGE_KEY,JSON.stringify(db));await saveCloudState();render();alert('تم إنشاء جلسة وربطها بحركة الوارد.');}catch(e){localStorage.setItem(STORAGE_KEY,JSON.stringify(db));render();alert('تعذر تأكيد المزامنة الكاملة للجلسة: '+e.message+'\nاحتفظنا بالسجل محليًا ولم نحذفه. لا تكرر الترحيل قبل مراجعة الاتصال.');}
- };
-
- window.editIncomeV951=(index)=>{if(!canManageOffice())return;const x=db.transactions[index];if(!x||x.kind!=='وارد'||x.voidedAt)return;openForm('income');window.editingIncomeIndexV951=index;document.getElementById('modalTitle').textContent='تعديل حركة وارد';fillFormValues(x);};
- window.voidIncomeV951=async(index)=>{if(!isAdmin())return alert('حذف الوارد متاح للأدمن فقط.');const x=db.transactions[index];if(!x||x.kind!=='وارد'||x.voidedAt)return;const reason=prompt('سبب إلغاء حركة الوارد (مطلوب):','');if(reason===null)return;if(!reason.trim())return alert('سبب الإلغاء مطلوب.');if(!confirm('تأكيد إلغاء حركة الوارد؟ ستُستبعد من الإجماليات مع الاحتفاظ بسجلها للمراجعة.'))return;const old={...x};x.voidedAt=new Date().toISOString();x.voidedBy=currentUser.name;x.voidReason=reason.trim();try{await saveCloudState();render();alert('تم إلغاء حركة الوارد مع الاحتفاظ بأثرها.');}catch(e){Object.assign(x,old);alert('تعذر حفظ الإلغاء: '+e.message);}};
- window.printEmployeePayrollStatementV10=(employeeId,month)=>{
-   if(!canManageOffice())return alert('طباعة مفردات المرتب متاحة للإدارة فقط.');
-   ensurePayroll();
-   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(month||'')))return alert('اختر شهرًا صحيحًا.');
-   const employee=(db.employees||[]).find(e=>String(e.id)===String(employeeId));
-   if(!employee)return alert('الموظف غير موجود.');
-   const setting=(db.payrollSettings||[]).find(x=>String(x.employeeId)===String(employeeId));
-   const base=Math.max(0,Number(setting?.monthlySalary)||0);
-   const bonuses=(db.approvalRequests||[]).filter(x=>x.request_type==='bonus_request'&&x.status==='approved'&&!x.payload?.cancelledAt&&String(x.payload?.employeeId||x.requested_by)===String(employeeId)&&(x.payload?.month||String(x.created_at||'').slice(0,7))===month);
-   const deductions=(db.payrollEntries||[]).filter(x=>String(x.employeeId)===String(employeeId)&&x.month===month&&x.kind==='deduction'&&!x.cancelledAt);
-   const bonusTotal=bonuses.reduce((n,x)=>n+Math.max(0,Number(x.payload?.approvedAmount)||0),0);
-   const deductionTotal=deductions.reduce((n,x)=>n+Math.max(0,Number(x.amount)||0),0);
-   const net=base+bonusTotal-deductionTotal;
-   const rows=[...bonuses.map(x=>({type:'بونص معتمد',amount:Number(x.payload?.approvedAmount)||0,reason:x.payload?.reason||x.review_note||'—',date:String(x.reviewed_at||x.created_at||'').slice(0,10),by:x.reviewed_by_name||x.payload?.approvedBy||x.payload?.grantedBy||x.requested_by_name||'—'})),...deductions.map(x=>({type:x.deductionType==='days'?'خصم أيام':'خصم مبلغ ثابت',amount:Number(x.amount)||0,reason:x.reason||'—',date:String(x.createdAt||'').slice(0,10),by:x.createdBy||'—'}))];
-   const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-   const money=v=>(Number(v)||0).toLocaleString('ar-EG',{minimumFractionDigits:2,maximumFractionDigits:2})+' ج.م';
-   const frame=document.createElement('iframe');frame.style.cssText='position:fixed;width:0;height:0;border:0;right:0;bottom:0';document.body.appendChild(frame);
-   const doc=frame.contentDocument;doc.open();doc.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>مفردات مرتب ${esc(employee.name)} - ${esc(month)}</title><style>body{font-family:Tahoma,Arial,sans-serif;padding:28px;color:#222}h1{text-align:center;font-size:22px;margin:0 0 8px}.meta{text-align:center;margin-bottom:24px;color:#555}.box{border:1px solid #bbb;padding:14px;margin:12px 0;border-radius:8px}.totals{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}.total{padding:12px;border:1px solid #ddd}.net{font-size:20px;font-weight:bold}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border:1px solid #aaa;padding:9px;text-align:right}th{background:#eee}.sign{display:flex;justify-content:space-between;margin-top:55px}@media print{body{padding:10mm}}</style></head><body><h1>مكتبي للمحاماة</h1><div class="meta">مفردات مرتب شهر ${esc(month)}</div><div class="box"><b>اسم الموظف:</b> ${esc(employee.name)}<br><b>الشهر:</b> ${esc(month)}</div><div class="totals"><div class="total">الراتب الأساسي<br><b>${money(base)}</b></div><div class="total">البونص المعتمد<br><b>${money(bonusTotal)}</b></div><div class="total">إجمالي الخصومات<br><b>${money(deductionTotal)}</b></div><div class="total net">صافي المستحق<br>${money(net)}</div></div><h3>تفاصيل الحركات</h3><table><thead><tr><th>النوع</th><th>القيمة</th><th>السبب</th><th>التاريخ</th><th>المعتمد / المصدر</th></tr></thead><tbody>${rows.length?rows.map(x=>`<tr><td>${esc(x.type)}</td><td>${money(x.amount)}</td><td>${esc(x.reason)}</td><td>${esc(x.date)}</td><td>${esc(x.by)}</td></tr>`).join(''):'<tr><td colspan="5">لا توجد حركات إضافية خلال هذا الشهر.</td></tr>'}</tbody></table><div class="sign"><span>توقيع الموظف: ....................</span><span>اعتماد الإدارة: ....................</span></div><script>window.onload=()=>setTimeout(()=>window.print(),250);window.onafterprint=()=>parent.postMessage('maktaby-payroll-print-done','*');<\/script></body></html>`);doc.close();
-   const cleanup=()=>{frame.remove();window.removeEventListener('message',done);};const done=e=>{if(e.data==='maktaby-payroll-print-done')cleanup();};window.addEventListener('message',done);setTimeout(cleanup,120000);
- };
- // Phase 8.7: payroll data lives in office_financial_state and its write path is admin-only.
- // Fail closed for office_manager until database-side payroll permissions are explicitly verified.
- const canAccessPayrollV10=()=>!!currentUser&&(isAdmin()||isEmployee());
- function addPayrollNav(){const nav=document.getElementById('nav');if(!nav)return;let b=nav.querySelector('[data-page="payroll"]');if(!b){b=document.createElement('button');b.dataset.page='payroll';b.textContent='الرواتب والبونص';nav.appendChild(b);}b.style.display=canAccessPayrollV10()?'block':'none';b.onclick=()=>{if(!canAccessPayrollV10()){alert('صفحة الرواتب متاحة للمدير الرئيسي والموظف فقط في الوقت الحالي.');return;}page='payroll';render();};}
- const baseRender=render;
- render=function(){
-   addPayrollNav();
-   if(page==='clientfees'&&typeof window.renderFeesV712==='function'){window.renderFeesV712();return;}
-   if(page==='payroll'&&!canAccessPayrollV10()){
-     page='dashboard';
-     baseRender();
-     const app=document.getElementById('app');
-     if(app)app.insertAdjacentHTML('afterbegin','<div class="notice" role="alert">تم منع فتح شاشة الرواتب لأن هذا الحساب لا يملك صلاحية الوصول.</div>');
-     addPayrollNav();
-     return;
-   }
-   if(page==='payroll'){
-     ensurePayroll();const month=window.payrollMonthV951||today().slice(0,7);
-     if(isAdmin()){
-       const employees=(db.employees||[]).filter(e=>e.id);const requests=(db.approvalRequests||[]).filter(x=>x.request_type==='bonus_request'&&x.status==='pending');
-       const summaries=employees.map(e=>{const setting=db.payrollSettings.find(x=>String(x.employeeId)===String(e.id));const entries=db.payrollEntries.filter(x=>String(x.employeeId)===String(e.id)&&x.month===month&&x.kind==='deduction'&&!x.cancelledAt);const bonusRows=(db.approvalRequests||[]).filter(x=>x.request_type==='bonus_request'&&x.status==='approved'&&!x.payload?.cancelledAt&&String(x.payload?.employeeId||x.requested_by)===String(e.id)&&(x.payload?.month||String(x.created_at||'').slice(0,7))===month),bonus=bonusRows.reduce((n,x)=>n+(Number(x.payload?.approvedAmount)||0),0),bonusDays=bonusRows.reduce((n,x)=>n+(Number(x.payload?.approvedDays)||0),0),ded=entries.reduce((n,x)=>n+(Number(x.amount)||0),0),base=Number(setting?.monthlySalary)||0;return {e,base,bonus,bonusDays,ded,net:base+bonus-ded};});
-       document.getElementById('app').innerHTML=`<div class="pagehead"><div><h1>الرواتب والبونص</h1><div class="sub">البونص لا يدخل المستحقات إلا بعد الاعتماد النهائي. خصم الأيام محسوب على أساس 30 يومًا.</div></div><div class="toolbar"><label>الشهر</label><input id="payMonthV951" type="month" value="${month}" onchange="window.payrollMonthV951=this.value;render()"></div></div><div class="notice">قيمة اليوم = الراتب الشهري ÷ 30. الخصم الثابت يُخصم كما أُدخل. لا يتم تعديل الحركات المالية القديمة.</div><section class="panel"><h3>طلبات البونص المعلقة (${requests.length})</h3>${table(['الموظف','المبلغ المطلوب','الأيام المطلوبة','السبب','الشهر','الإجراء'],requests.map(x=>`<tr><td>${escV951(x.payload?.employeeName||x.requested_by_name)}</td><td>${cashV951(x.payload?.amount)}</td><td>${Number(x.payload?.days||0)}</td><td>${escV951(x.payload?.reason)}</td><td>${escV951(x.payload?.month||'—')}</td><td><button type="button" class="btn goldbtn" onclick="reviewBonusRequestV951('${x.id}',true)">قبول / تعديل المبلغ</button> <button type="button" class="btn danger" onclick="reviewBonusRequestV951('${x.id}',false)">رفض</button></td></tr>`))}</section><section class="panel" style="margin-top:14px;display:${isAdmin()?'block':'none'}"><h3>إضافة بونص مباشر — المدير الرئيسي</h3><div class="formgrid"><label>الموظف<select id="adminBonusEmployeeV951"><option value="">اختر الموظف</option>${employees.map(e=>`<option value="${escV951(e.id)}">${escV951(e.name)}</option>`).join('')}</select></label><label>مبلغ البونص<input id="adminBonusAmountV951" type="number" min="0.01" step="0.01" placeholder="جنيه"></label><label>الشهر المستحق<input id="adminBonusMonthV951" type="month" value="${month}"></label><label>سبب منح البونص<input id="adminBonusReasonV951" type="text" maxlength="500" placeholder="سبب المكافأة"></label></div><div class="actions" style="margin-top:12px"><button type="button" class="btn goldbtn" data-admin-bonus-submit onclick="addBonusForEmployeeV951()">إضافة واعتماد البونص</button></div><div class="sub">هذه الصلاحية للمدير الرئيسي فقط، وكل عملية تُسجل باسم من منح البونص وسبب المنح والشهر المستحق.</div></section><section class="panel" style="margin-top:14px"><h3>الرواتب وصافي المستحقات</h3>${table(['الموظف','الراتب الأساسي','البونص المالي','أيام البونص المعتمدة','الخصومات','صافي المستحق','الإعداد'],summaries.map(x=>`<tr><td>${escV951(x.e.name)}</td><td>${cashV951(x.base)}</td><td>${cashV951(x.bonus)}</td><td>${Number(x.bonusDays||0)}</td><td>${cashV951(x.ded)}</td><td><b>${cashV951(x.net)}</b></td><td><button type="button" class="btn light" onclick="setEmployeeSalaryV951('${x.e.id}')">تحديد / تعديل الراتب</button> <button type="button" class="btn light" onclick="printEmployeePayrollStatementV10('${String(x.e.id).replace(/'/g, "\\'")}', '${month}')">طباعة مفردات المرتب</button></td></tr>`))}</section><section class="panel" style="margin-top:14px"><h3>تسجيل خصم على الراتب</h3><div class="formgrid"><label>الموظف<select id="payEmployeeV951"><option value="">اختر الموظف</option>${employees.map(e=>`<option value="${escV951(e.id)}">${escV951(e.name)}</option>`).join('')}</select></label><label>نوع الخصم<select id="deductionTypeV951"><option value="days">عدد أيام</option><option value="fixed">مبلغ مالي ثابت</option></select></label><label>القيمة<input id="deductionAmountV951" type="number" min="0.01" step="0.01"></label><label>سبب الخصم<input id="deductionReasonV951" type="text"></label></div><div class="actions" style="margin-top:12px"><button type="button" class="btn goldbtn" onclick="addPayrollDeductionV951()">اعتماد الخصم للشهر</button></div></section><section class="panel" style="margin-top:14px"><h3>تفاصيل حركات الشهر</h3>${table(['الموظف','النوع','القيمة المدخلة','قيمة الحركة','السبب / الملاحظة','المعتمد / المصدر','التاريخ'],[...db.payrollEntries.filter(x=>x.month===month).map(x=>`<tr data-pay-kind="ded" data-pay-id="${escV951(x.id)}" ${x.cancelledAt?'data-pay-cancelled="1"':''}><td>${escV951(x.employeeName)}</td><td>${x.deductionType==='days'?'خصم أيام':'خصم مبلغ ثابت'}</td><td>${escV951(x.inputValue??'—')}</td><td>${cashV951(x.amount)}</td><td>${escV951(x.reason||'—')}</td><td>${escV951(x.createdBy||'—')}</td><td>${escV951(String(x.createdAt||'').slice(0,10)||'—')}</td></tr>`),...(db.approvalRequests||[]).filter(x=>x.request_type==='bonus_request'&&x.status==='approved'&&(x.payload?.month||String(x.created_at||'').slice(0,7))===month).map(x=>`<tr data-pay-kind="bonus" data-pay-id="${escV951(x.id)}" ${x.payload?.cancelledAt?'data-pay-cancelled="1"':''}><td>${escV951(x.payload?.employeeName||x.requested_by_name)}</td><td>بونص معتمد</td><td>${cashV951(x.payload?.amount)}</td><td>${Number(x.payload?.approvedDays||0)} يوم</td><td>${cashV951(x.payload?.approvedAmount)}</td><td>${escV951(x.payload?.reason||x.review_note||'—')}</td><td>${escV951(x.reviewed_by_name||x.payload?.approvedBy||x.payload?.grantedBy||x.requested_by_name||'—')}</td><td>${escV951(String(x.reviewed_at||'').slice(0,10)||'—')}</td></tr>`)] )}</section>`;
-     }else if(isEmployee()){
-       document.getElementById('app').innerHTML=`<div class="pagehead"><div><h1>طلب بونص</h1><div class="sub">اطلب بونصًا ماليًا أو أيامًا إضافية أو الاثنين معًا. لا يضاف أي استحقاق إلا بعد اعتماد الإدارة.</div></div></div><section class="panel"><div class="formgrid"><label>مبلغ البونص بالجنيه (اختياري)<input id="bonusAmountV951" type="number" min="0" step="0.01"></label><label>عدد أيام البونص (اختياري)<input id="bonusDaysV104" type="number" min="0" max="30" step="0.5"></label><label>سبب الطلب<input id="bonusReasonV951" type="text" maxlength="500"></label></div><div class="actions" style="margin-top:12px"><button type="button" data-bonus-submit class="btn goldbtn" onclick="submitBonusRequestV951()">إرسال طلب البونص</button></div></section><section class="panel" style="margin-top:14px"><h3>طلباتي السابقة</h3><div id="myBonusRequestsV951" class="sub">جارٍ تحميل الطلبات…</div></section>`;
-       sb.from('approval_requests').select('id,status,payload,created_at,review_note,reviewed_at').eq('requested_by',currentUser.id).eq('request_type','bonus_request').order('created_at',{ascending:false}).then(({data,error})=>{const el=document.getElementById('myBonusRequestsV951');if(!el)return;if(error){el.textContent='تعذر تحميل الطلبات: '+error.message;return;}el.innerHTML=table(['المبلغ المطلوب','الأيام المطلوبة','المبلغ المعتمد','الأيام المعتمدة','الشهر','الحالة','ملاحظة الإدارة','التاريخ'],(data||[]).map(x=>`<tr><td>${cashV951(x.payload?.amount)}</td><td>${Number(x.payload?.days||0)}</td><td>${x.status==='approved'?cashV951(x.payload?.approvedAmount):'—'}</td><td>${x.status==='approved'?Number(x.payload?.approvedDays||0):'—'}</td><td>${escV951(x.payload?.month||'—')}</td><td>${x.status==='approved'?(x.payload?.cancelledAt?'ملغي':'معتمد'):x.status==='rejected'?'مرفوض':'قيد المراجعة'}</td><td>${escV951(x.review_note||'—')}</td><td>${escV951(String(x.created_at||'').slice(0,10))}</td></tr>`));});
-     }else{
-       page='dashboard';
-       baseRender();
-       addPayrollNav();
-       return;
-     }
-     document.getElementById('topTitle').textContent='الرواتب والبونص';document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.page==='payroll'));return;
-   }
-   if(page==='calendar')page='dashboard';baseRender();addPayrollNav();document.querySelectorAll('#nav [data-page="agenda"],#nav [data-page="calendar"]').forEach(x=>x.remove());
-   if(page==='income'&&isAdmin()){const voided=(db.transactions||[]).filter(x=>x.kind==='وارد'&&x.voidedAt);if(voided.length){document.getElementById('app')?.insertAdjacentHTML('beforeend',`<details class="panel" style="margin-top:14px"><summary style="cursor:pointer;font-weight:800">حركات وارد ملغاة ومحفوظة (${voided.length})</summary>${table(['التاريخ','الموكل','رقم الحصر','المبلغ','تاريخ الإلغاء','بواسطة','السبب'],voided.map(x=>`<tr><td>${escV951(x.date)}</td><td>${escV951(x.client)}</td><td>${escV951(x.enrollmentNumber||'—')}</td><td>${cashV951(x.amount)}</td><td>${escV951(x.voidedAt)}</td><td>${escV951(x.voidedBy)}</td><td>${escV951(x.voidReason)}</td></tr>`))}</details>`);}}
-   // Expose bonus requests in the manager approvals inbox with explicit approval amount flow.
-   if(page==='approvals'&&isAdmin()){
-     const rows=(db.approvalRequests||[]).filter(x=>x.status==='pending'&&x.request_type==='bonus_request');
-     if(rows.length){const box=document.createElement('section');box.className='panel';box.style.marginTop='16px';box.innerHTML=`<h3>طلبات البونص (${rows.length})</h3>${table(['الموظف','المبلغ المطلوب','الأيام المطلوبة','السبب','الإجراء'],rows.map(x=>`<tr><td>${escV951(x.payload?.employeeName||x.requested_by_name)}</td><td>${cashV951(x.payload?.amount)}</td><td>${Number(x.payload?.days||0)}</td><td>${escV951(x.payload?.reason)}</td><td><button type="button" class="btn goldbtn" onclick="reviewBonusRequestV951('${x.id}',true)">قبول / تعديل</button> <button type="button" class="btn danger" onclick="reviewBonusRequestV951('${x.id}',false)">رفض</button></td></tr>`))}`;document.getElementById('app')?.appendChild(box);}
-   }
- };
- // Ensure legacy fee nav continues to work and payroll remains accessible after rerenders.
- // Hide any old agenda navigation if one was injected; never delete its historical data.
- document.querySelectorAll('#nav [data-page="agenda"],#nav [data-page="calendar"]').forEach(x=>x.remove());
-})();
 
 /* MAKTABY 9.5.1 maintenance hotfix — preserve opened task folders during
    background sync/re-render. No data or database changes. */
@@ -3077,7 +2996,7 @@ window.MAKTABY_APPROVAL_POLL_GUARD={enabled:true,version:'10.0.0'};
   const expensesFor=a=>expenseRowsFor(a).reduce((n,x)=>n+Math.max(0,Number(x.amount)||0),0)+manualExpenseRowsFor(a).reduce((n,x)=>n+Math.max(0,Number(x.amount)||0),0);
   const stats=o=>{const rows=allA().filter(a=>!a.deletedAt&&!a.voidedAt&&ownerMatches(a,o));const collected=rows.reduce((n,a)=>n+paid(a.id),0),expenses=rows.reduce((n,a)=>n+expensesFor(a),0),total=rows.reduce((n,a)=>n+Math.max(0,Number(a.total)||0),0);return {rows,total,collected,expenses,net:collected-expenses,remaining:rows.reduce((n,a)=>n+Math.max(0,(Number(a.total)||0)-paid(a.id)),0),overCollected:rows.reduce((n,a)=>n+Math.max(0,paid(a.id)-(Number(a.total)||0)),0)};};
   async function save(){if(!isAdmin())throw new Error('حفظ الاتفاقات والحسابات متاح لحساب المدير فقط حاليًا؛ لم يتم تغيير الصلاحيات.');await persistFinancialStateAtomic(db,'تعذر حفظ الاتفاق والحسابات');}
-  function refreshAfterSave(o){try{window.mountFeeAccountsV10({...o,container:document.getElementById('app')});}catch(e){console.error('MAKTABY PRO 10 refresh after successful save',e);alert('تم الحفظ بنجاح على السحابة، لكن تعذر تحديث العرض. أعد فتح الملف لمراجعة البيانات، ولا تكرر العملية.');}}
+  function refreshAfterSave(o){try{if(typeof window.mkMoneyRefresh==='function')window.mkMoneyRefresh();}catch(_e){}try{window.mountFeeAccountsV10({...o,container:document.getElementById('app')});}catch(e){console.error('MAKTABY PRO 10 refresh after successful save',e);alert('تم الحفظ بنجاح على السحابة، لكن تعذر تحديث العرض. أعد فتح الملف لمراجعة البيانات، ولا تكرر العملية.');}}
   window.feeV10AddAgreement=async(type,id,name)=>{
     if(!isAdmin())return alert('إضافة الاتفاقات متاحة لحساب المدير فقط حاليًا.');
     if(!['client','lead'].includes(type)||id==null||!String(name||'').trim())return alert('تعذر تحديد ملف العميل بشكل صحيح.');
@@ -3317,10 +3236,21 @@ window.MAKTABY_APPROVAL_POLL_GUARD={enabled:true,version:'10.0.0'};
  window.analyzeJudgmentV10=function(){const t=document.getElementById('v10AppealJudgmentText')?.value||'';const box=document.getElementById('v10AppealAnalysis');if(box)box.textContent=classify(t);};
  window.addAppealRuleV10=async function(){if(!canManageOffice())return alert('إضافة وتعديل القواعد القانونية للمدير فقط.');const title=prompt('اسم القاعدة (مثال: استئناف حكم مدني كلي):');if(!title)return;const type=prompt('نوع الطعن: استئناف / معارضة / نقض / أخرى','استئناف')||'أخرى';const days=Number(prompt('مدة الطعن بالأيام وفق النص القانوني الذي راجعته:', ''));if(!Number.isInteger(days)||days<1||days>1000)return alert('أدخل مدة صحيحة بالأيام.');const distanceDays=Number(prompt('ميعاد المسافة بالأيام (اكتب 0 إذا لا ينطبق، ولا تضفه إلا بعد التحقق من انطباقه قانونًا):','0'));if(!Number.isInteger(distanceDays)||distanceDays<0||distanceDays>100)return alert('أدخل مدة مسافة صحيحة.');const startEvent=prompt('واقعة بدء الميعاد (صدور الحكم/إعلانه/واقعة أخرى):','يحددها المحامي');if(!startEvent)return;const source=prompt('السند القانوني ورقم المادة/النص:','');const note=prompt('ملاحظات واستثناءات مهمة (اختياري):','')||'';const extendHoliday=confirm('هل تمد آخر يوم إذا صادف عطلة رسمية مسجلة؟');db.appealRules.push({id:'ar-'+Date.now(),title,type,days,distanceDays,startEvent,source:source||'لم يحدد',note,extendHoliday,active:true,createdAt:new Date().toISOString(),createdBy:currentUser?.name||''});await persist();render();};
  window.addLegalHolidayV10=async function(){if(!canManageOffice())return alert('إدارة العطلات للمدير فقط.');const date=prompt('تاريخ العطلة/تعطيل العمل الرسمي بصيغة YYYY-MM-DD:');if(!parseDate(date))return alert('صيغة التاريخ غير صحيحة.');const name=prompt('اسم العطلة أو قرار التعطيل:','عطلة رسمية')||'عطلة رسمية';if(!db.legalHolidays.some(x=>String(x.date||x)===date))db.legalHolidays.push({date,name});db.legalHolidays.sort((a,b)=>String(a.date||a).localeCompare(String(b.date||b)));await persist();render();};
- window.calculateAppealDeadlineV10=async function(){const rule=db.appealRules.find(x=>x.id===document.getElementById('v10AppealRule')?.value);const start=document.getElementById('v10AppealStart')?.value;if(!rule)return alert('اختر قاعدة قانونية راجعها المحامي.');if(!parseDate(start))return alert('أدخل تاريخ بدء الميعاد الصحيح بعد تحديد واقعة بدء الميعاد قانونًا.');const result=dueDate(start,rule);if(!result)return;const client=document.getElementById('v10AppealClient')?.value||'',caseNumber=document.getElementById('v10AppealCase')?.value||'',judgmentDate=document.getElementById('v10AppealJudgment')?.value||'',judgmentText=document.getElementById('v10AppealJudgmentText')?.value||'';const linked=(db.cases||[]).find(c=>String(c.number||c.caseNumber||'').trim()===caseNumber.trim()&&(!client||String(c.client||'').trim()===client.trim()));const item={id:'ac-'+Date.now(),client,caseNumber,court:document.getElementById('v10AppealCourt')?.value||'',caseId:linked?.caseId||linked?.id||null,judgmentDate,judgmentText,judgmentClassification:classify(judgmentText),appealType:rule.type||'غير محدد',startDate:start,dueDate:result.date,baseDays:result.baseDays,distanceDays:result.distanceDays,shiftedDays:result.shifted,rule:{...rule},calculatedAt:new Date().toISOString(),calculatedBy:currentUser?.name||'مستخدم المكتب',status:'تقديري — ينتظر مراجعة واعتماد المحامي'};db.appealCalculations.unshift(item);window.MAKTABY_STORE?.emit('appeal:calculated',item);if(linked){linked.appealDeadlines=Array.isArray(linked.appealDeadlines)?linked.appealDeadlines:[];linked.appealDeadlines.unshift({...item});}await persist();render();alert(`آخر يوم تقديري للطعن: ${result.date}\nمدة الطعن: ${result.baseDays} يومًا + مسافة: ${result.distanceDays} يومًا.\n${result.shifted?`تم مد التاريخ ${result.shifted} يومًا لعطلة رسمية مسجلة.\n`:''}${linked?'تم ربط الحساب بملف القضية.':'لم يتم العثور على قضية مطابقة تلقائيًا؛ تم حفظ الحساب في سجل الحاسبة فقط.'}\nراجع منطوق الحكم وواقعة بدء الميعاد والسند القانوني قبل الاعتماد.`);};
+ window.openAppealPanelForCaseV10=function(idx){
+ try{
+  const c=(db.cases||[])[idx];if(!c)return;
+  const p=document.getElementById('v10AppealPanel');if(!p)return;
+  p.hidden=false;
+  const set=(id,v)=>{const el=document.getElementById(id);if(el&&v)el.value=v;};
+  set('v10AppealClient',c.client||'');set('v10AppealCase',c.number||'');set('v10AppealCourt',c.court||'');set('v10AppealJudgment',c.date||'');
+  try{p.scrollIntoView({block:'center'});}catch(_){}
+  const r=document.getElementById('v10AppealRule');if(r)try{r.focus({preventScroll:true});}catch(_){}
+ }catch(e){console.warn('appeal panel for case',e);}
+};
+window.calculateAppealDeadlineV10=async function(){const rule=db.appealRules.find(x=>x.id===document.getElementById('v10AppealRule')?.value);const start=document.getElementById('v10AppealStart')?.value;if(!rule)return alert('اختر قاعدة قانونية راجعها المحامي.');if(!parseDate(start))return alert('أدخل تاريخ بدء الميعاد الصحيح بعد تحديد واقعة بدء الميعاد قانونًا.');const result=dueDate(start,rule);if(!result)return;const client=document.getElementById('v10AppealClient')?.value||'',caseNumber=document.getElementById('v10AppealCase')?.value||'',judgmentDate=document.getElementById('v10AppealJudgment')?.value||'',judgmentText=document.getElementById('v10AppealJudgmentText')?.value||'';const linked=(db.cases||[]).find(c=>String(c.number||c.caseNumber||'').trim()===caseNumber.trim()&&(!client||String(c.client||'').trim()===client.trim()));const item={id:'ac-'+Date.now(),client,caseNumber,court:document.getElementById('v10AppealCourt')?.value||'',caseId:linked?.caseId||linked?.id||null,judgmentDate,judgmentText,judgmentClassification:classify(judgmentText),appealType:rule.type||'غير محدد',startDate:start,dueDate:result.date,baseDays:result.baseDays,distanceDays:result.distanceDays,shiftedDays:result.shifted,rule:{...rule},calculatedAt:new Date().toISOString(),calculatedBy:currentUser?.name||'مستخدم المكتب',status:'تقديري — ينتظر مراجعة واعتماد المحامي'};db.appealCalculations.unshift(item);window.MAKTABY_STORE?.emit('appeal:calculated',item);if(linked){linked.appealDeadlines=Array.isArray(linked.appealDeadlines)?linked.appealDeadlines:[];linked.appealDeadlines.unshift({...item});}await persist();render();alert(`آخر يوم تقديري للطعن: ${result.date}\nمدة الطعن: ${result.baseDays} يومًا + مسافة: ${result.distanceDays} يومًا.\n${result.shifted?`تم مد التاريخ ${result.shifted} يومًا لعطلة رسمية مسجلة.\n`:''}${linked?'تم ربط الحساب بملف القضية.':'لم يتم العثور على قضية مطابقة تلقائيًا؛ تم حفظ الحساب في سجل الحاسبة فقط.'}\nراجع منطوق الحكم وواقعة بدء الميعاد والسند القانوني قبل الاعتماد.`);};
  window.removeAppealRuleV10=async function(id){if(!canManageOffice()||!confirm('حذف القاعدة من قائمة الاختيار؟ الحسابات السابقة ستظل محفوظة بنسخة القاعدة.'))return;db.appealRules=db.appealRules.filter(x=>x.id!==id);await persist();render();};
  window.removeLegalHolidayV10=async function(date){if(!canManageOffice()||!confirm('حذف العطلة المحددة؟'))return;db.legalHolidays=db.legalHolidays.filter(x=>String(x.date||x)!==date);await persist();render();};
- function renderPanel(){const app=document.getElementById('app');if(!app||page!=='cases'||document.getElementById('v10AppealPanel'))return;const panel=document.createElement('section');panel.id='v10AppealPanel';panel.className='panel';panel.hidden=true;panel.style.cssText='position:fixed;z-index:12000;inset:auto 18px 86px 18px;max-height:78vh;overflow:auto;margin:0;padding:16px;border:1px solid #d8dee7;border-radius:14px;background:#fff;box-shadow:0 18px 60px #071a3150;';const rules=db.appealRules.filter(r=>r.active!==false);const calcs=db.appealCalculations.slice(0,10);const alerts=db.appealCalculations.filter(x=>daysLeft(x)>=0&&daysLeft(x)<=7);const overdue=db.appealCalculations.filter(x=>daysLeft(x)<0);const alertRows=db.appealCalculations.filter(x=>daysLeft(x)<=7).slice(0,8);panel.innerHTML=`<div class="pagehead"><div><h2 style="margin:0">حاسبة مواعيد الطعون والتنبيهات</h2><div class="sub">تقرأ وصف منطوق الحكم للمساعدة في التصنيف، ثم تحسب وفق قاعدة قانونية أعدّها وراجعها المحامي. لا تستنتج مدة الطعن من النص وحده.</div></div><div class="actions">${canManageOffice()?'<button class="btn goldbtn" type="button" onclick="addAppealRuleV10()">+ إضافة قاعدة قانونية</button><button class="btn light" type="button" onclick="addLegalHolidayV10()">+ تسجيل عطلة رسمية</button>':''}</div></div>${alerts.length||overdue.length?`<div class="notice" style="margin:12px 0;background:#fff4e5">⚠️ تنبيهات: ${db.appealCalculations.filter(x=>daysLeft(x)>=0&&daysLeft(x)<=7).length} خلال 7 أيام، ${db.appealCalculations.filter(x=>daysLeft(x)>=0&&daysLeft(x)<=3).length} خلال 3 أيام، ${db.appealCalculations.filter(x=>daysLeft(x)>=0&&daysLeft(x)<=1).length} خلال 24 ساعة، ${db.appealCalculations.filter(x=>daysLeft(x)===0).length} اليوم، ${overdue.length} تجاوزت التاريخ التقديري.</div>`:''}<h3 style="margin:14px 0 8px">تسجيل منطوق الحكم وحساب الميعاد</h3><div class="formgrid"><label>نوع الطعن<select id="v10AppealRule"><option value="">اختر قاعدة قانونية مراجعة</option>${rules.map(r=>`<option value="${escA(r.id)}">${escA(r.type||'طعن')} — ${escA(r.title)} (${r.days} يوم)</option>`).join('')}</select></label><label>تاريخ بدء الميعاد قانونًا<input id="v10AppealStart" type="date"></label><label>اسم الموكل<input id="v10AppealClient" type="text"></label><label>رقم الدعوى كما هو مسجل<input id="v10AppealCase" type="text"></label><label>المحكمة<input id="v10AppealCourt" type="text"></label><label>تاريخ الحكم<input id="v10AppealJudgment" type="date"></label></div><label style="display:block;margin-top:10px">منطوق الحكم / وصفه<input id="v10AppealJudgmentText" type="text" placeholder="مثال: حكمت المحكمة حضورياً بقبول..." oninput="analyzeJudgmentV10()"></label><div id="v10AppealAnalysis" class="notice" style="margin-top:6px">سيظهر هنا وصف إجرائي مبدئي من النص المدخل — لا يغني عن مراجعة المحامي.</div><div class="actions" style="margin-top:12px"><button class="btn goldbtn" type="button" onclick="calculateAppealDeadlineV10()">احسب واحفظ واربط بالقضية</button></div><div class="notice" style="margin-top:12px">ضوابط الحساب: يوم الواقعة لا يدخل في المدة وفق القاعدة العامة متى انطبقت؛ مدة المسافة لا تضاف إلا إذا قرر المحامي انطباقها وسجلها داخل القاعدة؛ ولا تُمد النهاية إلا لعطلة رسمية/تعطيل عمل مسجل. لا يفترض النظام الجمعة والسبت عطلة تلقائيًا ولا يستورد قائمة عطلات غير موثقة. التنبيه داخل التطبيق يظهر عند فتح شاشة القضايا.</div><h3 style="margin:16px 0 8px">التنبيهات القريبة والمتأخرة</h3>${alertRows.length?`<div style="overflow:auto"><table><thead><tr><th>الموكل</th><th>الدعوى</th><th>نوع الطعن</th><th>آخر يوم تقديري</th><th>المتبقي</th><th>السند</th></tr></thead><tbody>${alertRows.map(x=>`<tr><td>${escA(x.client||'—')}</td><td>${escA(x.caseNumber||'—')}</td><td>${escA(x.appealType||'—')}</td><td><strong>${escA(x.dueDate)}</strong></td><td>${daysLeft(x)<0?'متأخر '+Math.abs(daysLeft(x))+' يوم':daysLeft(x)+' يوم'}</td><td>${escA(x.rule?.source||'—')}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">لا توجد مواعيد محفوظة قريبة أو متأخرة.</p>'}<h3 style="margin:16px 0 8px">القواعد القانونية المسجلة</h3>${rules.length?`<div style="overflow:auto"><table><thead><tr><th>القاعدة</th><th>المدة</th><th>المسافة</th><th>بدء الميعاد</th><th>السند</th><th>الإجراء</th></tr></thead><tbody>${rules.map(r=>`<tr><td>${escA(r.type||'—')} — ${escA(r.title)}</td><td>${r.days} يوم</td><td>${Number(r.distanceDays||0)} يوم</td><td>${escA(r.startEvent)}</td><td>${escA(r.source||'—')}</td><td>${canManageOffice()?`<button class="btn light" onclick="removeAppealRuleV10('${escA(r.id)}')">إزالة</button>`:'—'}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">لم تسجل قواعد بعد. لن يخمن النظام مدة الاستئناف أو المعارضة أو النقض.</p>'}<h3 style="margin:16px 0 8px">العطلات الرسمية وتعطيل العمل المسجل</h3>${db.legalHolidays.length?db.legalHolidays.map(h=>`<span class="badge" style="margin:3px">${escA(h.date||h)} — ${escA(h.name||'عطلة')}${canManageOffice()?` <button onclick="removeLegalHolidayV10('${escA(h.date||h)}')" aria-label="حذف العطلة">×</button>`:''}</span>`).join(''):'<p class="muted">لا توجد عطلات مسجلة؛ يلزم تحديث القائمة بقرارات التعطيل الرسمية.</p>'}<h3 style="margin:16px 0 8px">آخر الحسابات المحفوظة</h3>${calcs.length?`<div style="overflow:auto"><table><thead><tr><th>الموكل</th><th>الدعوى</th><th>الطعن</th><th>بدء الميعاد</th><th>آخر يوم تقديري</th><th>الحالة</th></tr></thead><tbody>${calcs.map(x=>`<tr><td>${escA(x.client||'—')}</td><td>${escA(x.caseNumber||'—')}</td><td>${escA(x.appealType||'—')}</td><td>${escA(x.startDate)}</td><td><strong>${escA(x.dueDate)}</strong></td><td>${escA(x.status)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">لا توجد حسابات محفوظة.</p>'}`;document.body.appendChild(panel);let toolsBtn=document.getElementById('mkSessionsToolsBtn');if(!toolsBtn){toolsBtn=document.createElement('button');toolsBtn.type='button';toolsBtn.id='mkSessionsToolsBtn';toolsBtn.className='mk-sessions-tools-fab';toolsBtn.innerHTML='<span aria-hidden="true">⚖️</span><b>أدوات الجلسات</b>';toolsBtn.setAttribute('aria-controls','v10AppealPanel');toolsBtn.setAttribute('aria-expanded','false');document.body.appendChild(toolsBtn);toolsBtn.addEventListener('click',()=>{const opening=panel.hidden;panel.hidden=!opening;toolsBtn.setAttribute('aria-expanded',String(opening));if(opening)panel.scrollTop=0;});}toolsBtn.hidden=false;}
+ function renderPanel(){const app=document.getElementById('app');if(!app||page!=='cases'||document.getElementById('v10AppealPanel'))return;const panel=document.createElement('section');panel.id='v10AppealPanel';panel.className='panel';panel.hidden=true;panel.style.cssText='position:fixed;z-index:12000;inset:auto 18px 86px 18px;max-height:78vh;overflow:auto;margin:0;padding:16px;border:1px solid #d8dee7;border-radius:14px;background:#fff;box-shadow:0 18px 60px #071a3150;';const rules=db.appealRules.filter(r=>r.active!==false);const calcs=db.appealCalculations.slice(0,10);const openCalcs=db.appealCalculations.filter(x=>!x.filed);const alerts=openCalcs.filter(x=>daysLeft(x)>=0&&daysLeft(x)<=7);const overdue=openCalcs.filter(x=>daysLeft(x)<0);const alertRows=openCalcs.filter(x=>daysLeft(x)<=7).slice(0,8);panel.innerHTML=`<div class="pagehead"><div><h2 style="margin:0">حاسبة مواعيد الطعون والتنبيهات</h2><div class="sub">تقرأ وصف منطوق الحكم للمساعدة في التصنيف، ثم تحسب وفق قاعدة قانونية أعدّها وراجعها المحامي. لا تستنتج مدة الطعن من النص وحده.</div></div><div class="actions">${canManageOffice()?'<button class="btn goldbtn" type="button" onclick="addAppealRuleV10()">+ إضافة قاعدة قانونية</button><button class="btn light" type="button" onclick="addLegalHolidayV10()">+ تسجيل عطلة رسمية</button>':''}</div></div>${alerts.length||overdue.length?`<div class="notice" style="margin:12px 0;background:#fff4e5">⚠️ تنبيهات: ${openCalcs.filter(x=>daysLeft(x)>=0&&daysLeft(x)<=7).length} خلال 7 أيام، ${openCalcs.filter(x=>daysLeft(x)>=0&&daysLeft(x)<=3).length} خلال 3 أيام، ${openCalcs.filter(x=>daysLeft(x)>=0&&daysLeft(x)<=1).length} خلال 24 ساعة، ${openCalcs.filter(x=>daysLeft(x)===0).length} اليوم، ${overdue.length} تجاوزت التاريخ التقديري.</div>`:''}<h3 style="margin:14px 0 8px">تسجيل منطوق الحكم وحساب الميعاد</h3><div class="formgrid"><label>نوع الطعن<select id="v10AppealRule"><option value="">اختر قاعدة قانونية مراجعة</option>${rules.map(r=>`<option value="${escA(r.id)}">${escA(r.type||'طعن')} — ${escA(r.title)} (${r.days} يوم)</option>`).join('')}</select></label><label>تاريخ بدء الميعاد قانونًا<input id="v10AppealStart" type="date"></label><label>اسم الموكل<input id="v10AppealClient" type="text"></label><label>رقم الدعوى كما هو مسجل<input id="v10AppealCase" type="text"></label><label>المحكمة<input id="v10AppealCourt" type="text"></label><label>تاريخ الحكم<input id="v10AppealJudgment" type="date"></label></div><label style="display:block;margin-top:10px">منطوق الحكم / وصفه<input id="v10AppealJudgmentText" type="text" placeholder="مثال: حكمت المحكمة حضورياً بقبول..." oninput="analyzeJudgmentV10()"></label><div id="v10AppealAnalysis" class="notice" style="margin-top:6px">سيظهر هنا وصف إجرائي مبدئي من النص المدخل — لا يغني عن مراجعة المحامي.</div><div class="actions" style="margin-top:12px"><button class="btn goldbtn" type="button" onclick="calculateAppealDeadlineV10()">احسب واحفظ واربط بالقضية</button></div><div class="notice" style="margin-top:12px">ضوابط الحساب: يوم الواقعة لا يدخل في المدة وفق القاعدة العامة متى انطبقت؛ مدة المسافة لا تضاف إلا إذا قرر المحامي انطباقها وسجلها داخل القاعدة؛ ولا تُمد النهاية إلا لعطلة رسمية/تعطيل عمل مسجل. لا يفترض النظام الجمعة والسبت عطلة تلقائيًا ولا يستورد قائمة عطلات غير موثقة. التنبيه داخل التطبيق يظهر عند فتح شاشة القضايا.</div><h3 style="margin:16px 0 8px">التنبيهات القريبة والمتأخرة</h3>${alertRows.length?`<div style="overflow:auto"><table><thead><tr><th>الموكل</th><th>الدعوى</th><th>نوع الطعن</th><th>آخر يوم تقديري</th><th>المتبقي</th><th>السند</th></tr></thead><tbody>${alertRows.map(x=>`<tr><td>${escA(x.client||'—')}</td><td>${escA(x.caseNumber||'—')}</td><td>${escA(x.appealType||'—')}</td><td><strong>${escA(x.dueDate)}</strong></td><td>${daysLeft(x)<0?'متأخر '+Math.abs(daysLeft(x))+' يوم':daysLeft(x)+' يوم'}</td><td>${escA(x.rule?.source||'—')}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">لا توجد مواعيد محفوظة قريبة أو متأخرة.</p>'}<h3 style="margin:16px 0 8px">القواعد القانونية المسجلة</h3>${rules.length?`<div style="overflow:auto"><table><thead><tr><th>القاعدة</th><th>المدة</th><th>المسافة</th><th>بدء الميعاد</th><th>السند</th><th>الإجراء</th></tr></thead><tbody>${rules.map(r=>`<tr><td>${escA(r.type||'—')} — ${escA(r.title)}</td><td>${r.days} يوم</td><td>${Number(r.distanceDays||0)} يوم</td><td>${escA(r.startEvent)}</td><td>${escA(r.source||'—')}</td><td>${canManageOffice()?`<button class="btn light" onclick="removeAppealRuleV10('${escA(r.id)}')">إزالة</button>`:'—'}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">لم تسجل قواعد بعد. لن يخمن النظام مدة الاستئناف أو المعارضة أو النقض.</p>'}<h3 style="margin:16px 0 8px">العطلات الرسمية وتعطيل العمل المسجل</h3>${db.legalHolidays.length?db.legalHolidays.map(h=>`<span class="badge" style="margin:3px">${escA(h.date||h)} — ${escA(h.name||'عطلة')}${canManageOffice()?` <button onclick="removeLegalHolidayV10('${escA(h.date||h)}')" aria-label="حذف العطلة">×</button>`:''}</span>`).join(''):'<p class="muted">لا توجد عطلات مسجلة؛ يلزم تحديث القائمة بقرارات التعطيل الرسمية.</p>'}<h3 style="margin:16px 0 8px">آخر الحسابات المحفوظة</h3>${calcs.length?`<div style="overflow:auto"><table><thead><tr><th>الموكل</th><th>الدعوى</th><th>الطعن</th><th>بدء الميعاد</th><th>آخر يوم تقديري</th><th>الحالة</th></tr></thead><tbody>${calcs.map(x=>`<tr><td>${escA(x.client||'—')}</td><td>${escA(x.caseNumber||'—')}</td><td>${escA(x.appealType||'—')}</td><td>${escA(x.startDate)}</td><td><strong>${escA(x.dueDate)}</strong></td><td>${x.filed?('تم التقديم'+(x.filedDate?' — '+escA(x.filedDate):'')):escA(x.status)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">لا توجد حسابات محفوظة.</p>'}`;document.body.appendChild(panel);let toolsBtn=document.getElementById('mkSessionsToolsBtn');if(!toolsBtn){toolsBtn=document.createElement('button');toolsBtn.type='button';toolsBtn.id='mkSessionsToolsBtn';toolsBtn.className='mk-sessions-tools-fab';toolsBtn.innerHTML='<span aria-hidden="true">⚖️</span><b>أدوات الجلسات</b>';toolsBtn.setAttribute('aria-controls','v10AppealPanel');toolsBtn.setAttribute('aria-expanded','false');document.body.appendChild(toolsBtn);toolsBtn.addEventListener('click',()=>{const opening=panel.hidden;panel.hidden=!opening;toolsBtn.setAttribute('aria-expanded',String(opening));if(opening)panel.scrollTop=0;});}toolsBtn.hidden=false;}
  const priorRender=render;render=function(){priorRender();window.MAKTABY_STORE?.emit('view:rendered',{page});if(page!=='cases'){const b=document.getElementById('mkSessionsToolsBtn'),p=document.getElementById('v10AppealPanel');if(b)b.hidden=true;if(p)p.hidden=true;}else{renderPanel();const b=document.getElementById('mkSessionsToolsBtn');if(b)b.hidden=false;}};
  console.info('MAKTABY PRO 10 Phase 7 judgment-linked appeal deadlines loaded');
 })();
@@ -3363,7 +3293,7 @@ window.MAKTABY_APPROVAL_POLL_GUARD={enabled:true,version:'10.0.0'};
   (taskList||[]).forEach(x=>{if(x.status!=='تم التنفيذ'&&x.date&&x.date<t)out.push({kind:'مهمة متأخرة',date:x.date,who:x.client,detail:[x.task,x.assignee&&'المسؤول: '+x.assignee].filter(Boolean).join(' — '),level:'urgent',target:'tasks',icon:'📌'});});
   (db.announcements||[]).forEach(a=>{const d=a.deliveryDate||a.session;if(!a.archived&&!a.delivered&&a.status!=='تم الاستلام'&&d&&d<t)out.push({kind:'إعلان متأخر عن المتابعة',date:d,who:a.client,detail:[a.number&&'إعلان '+a.number,a.court].filter(Boolean).join(' — '),level:'urgent',target:'announcements',icon:'📣'});});
   (db.approvalRequests||[]).filter(x=>x.status==='pending').forEach(x=>out.push({kind:'طلب اعتماد معلق',date:x.created_at||x.createdAt||'',who:x.employee_name||x.employeeName||x.requested_by||'',detail:x.description||x.reason||x.type||'طلب يحتاج إلى مراجعة',level:'pending',target:'approvals',icon:'📝'}));
-  (db.appealCalculations||[]).forEach(x=>{if(x.dueDate&&x.dueDate>=t&&x.dueDate<=addN(7))out.push({kind:'ميعاد طعن يقترب',date:x.dueDate,who:x.client,detail:'قضية '+(x.caseNumber||'—')+' · '+(x.appealType||'ميعاد طعن'),level:'urgent',target:'cases',icon:'⏳'});});
+  (db.appealCalculations||[]).forEach(x=>{if(!x.filed&&!x.filedDate&&x.dueDate&&x.dueDate>=t&&x.dueDate<=addN(7))out.push({kind:'ميعاد طعن يقترب',date:x.dueDate,who:x.client,detail:'قضية '+(x.caseNumber||'—')+' · '+(x.appealType||'ميعاد طعن'),level:'urgent',target:'cases',icon:'⏳'});});
   return out.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
  }
  function close(){const panel=document.getElementById('mkFloatingNotifPanel'),btn=document.getElementById('mkFloatingNotifBtn');panel?.classList.remove('open');btn?.setAttribute('aria-expanded','false');}
@@ -3522,7 +3452,7 @@ window.MAKTABY_APPROVAL_POLL_GUARD={enabled:true,version:'10.0.0'};
   const next=cs.map(x=>String(x.date||'')).filter(d=>d>=today()).sort()[0]||'—';
   const strip=document.createElement('div');strip.id='mkClientStrip';
   const sc=[['القضايا النشطة',cs.length],['الجلسة القادمة',next]];
-  if(canFees()){const t=sum(rows,totalOf),p=sum(rows,paidOf),r=sum(rows,remOf);sc.push(['المتفق عليه',moneyV54(t)],['المدفوع',moneyV54(p),'green'],['المتبقي',moneyV54(r),r>0?'red':'green']);}
+  if(canFees()){const __mkM=(typeof window.mkMoneyClientMoney==='function')?window.mkMoneyClientMoney(c):{agreed:sum(rows,totalOf),collected:sum(rows,paidOf),remaining:sum(rows,remOf),pendingTotal:false};const __mkPending=!!__mkM.pendingTotal&&!__mkM.agreed;sc.push(['المتفق عليه',__mkPending?'غير محدد':moneyV54(__mkM.agreed)],['المدفوع',moneyV54(__mkM.collected),'green'],['المتبقي',__mkPending?'—':moneyV54(__mkM.remaining),(!__mkPending&&__mkM.remaining>0)?'red':'green']);}
   strip.innerHTML=cards(sc);
   const tabs=document.createElement('div');tabs.id='mkClientTabs';tabs.className='mk2-tabs';
   const list=[['overview','نظرة عامة'],['cases','القضايا والجلسات'],...(canFees()?[['fees','الأتعاب والحسابات']]:[]),['exp','المصروفات'],['docs','المستندات']];
@@ -4011,3 +3941,1018 @@ function __mkTaskIndex(x){
     render=function(){prevRender();try{mount();}catch(e){console.warn('mk fees admin panel',e);}};
   }
 })();
+/* ===== A client saved from the form must be visible in the list right away (added Dec 10) =====
+ * The clients table draws its first 100 rows alphabetically and hides the rest behind
+ * «عرض المزيد», so a newly added client was saved but invisible until the office
+ * searched for it. This hook filters the list on the new name and says so plainly.
+ */
+(function(){
+ const form=document.getElementById('form');
+ if(!form)return;
+ const previous=form.onsubmit;
+ function noticeV11(name){
+  const app=document.getElementById('app');
+  if(!app||document.getElementById('mkNewClientNoteV11'))return;
+  const head=app.querySelector('.pagehead');
+  if(!head)return;
+  const box=document.createElement('div');
+  box.id='mkNewClientNoteV11';
+  box.className='notice';
+  box.setAttribute('role','status');
+  box.style.cssText='margin:0 0 12px;background:#eef7ee;border:1px solid #cfe6cf';
+  box.textContent='تمت إضافة الموكل «'+name+'» — القائمة مفلترة على اسمه الآن. ';
+  const showAll=document.createElement('button');
+  showAll.type='button';
+  showAll.className='btn light';
+  showAll.style.marginInlineStart='8px';
+  showAll.textContent='إظهار كل الملفات';
+  showAll.onclick=function(){window.clientSearchV54='';if(typeof render==='function')render();};
+  box.appendChild(showAll);
+  head.insertAdjacentElement('afterend',box);
+ }
+ function revealV11(name){
+  const app=document.getElementById('app');
+  if(!app)return;
+  const walker=document.createTreeWalker(app,NodeFilter.SHOW_TEXT);
+  let node,row=null;
+  while((node=walker.nextNode())){
+   if(node.nodeValue&&node.nodeValue.indexOf(name)>-1){
+    const candidate=node.parentElement&&node.parentElement.closest&&node.parentElement.closest('tr');
+    if(candidate){row=candidate;break;}
+   }
+  }
+  if(!row)return;
+  try{row.scrollIntoView({block:'center',behavior:'smooth'});}catch(_){try{row.scrollIntoView();}catch(__){}}
+  row.style.transition='background-color .6s';
+  row.style.backgroundColor='#fff3c4';
+  setTimeout(function(){try{row.style.backgroundColor='';}catch(_){}},2600);
+ }
+ form.onsubmit=function(e){
+  let newName='';
+  try{
+   if(typeof formType!=='undefined'&&formType==='client'&&(typeof editingClientIndexV54==='undefined'||editingClientIndexV54===null)){
+    const fd=new FormData(e.target);
+    newName=String(fd.get('name')||'').trim();
+    // Show the client that is being added, not the alphabetical first 100 rows.
+    if(newName)window.clientSearchV54=newName;
+   }
+  }catch(_){}
+  const result=typeof previous==='function'?previous.call(this,e):undefined;
+  if(newName)setTimeout(function(){
+   try{
+    // Only claim success when the client really landed in the office data; a refused
+    // save rolls back and already shows its own message.
+    const saved=(Array.isArray(db.clients)?db.clients:[]).some(function(c){return String(c&&c.name||'').trim()===newName;});
+    if(!saved)return;
+    noticeV11(newName);revealV11(newName);
+   }catch(_){}
+  },320);
+  return result;
+ };
+ console.info('MAKTABY new-client reveal loaded');
+})();
+/* maktaby — POA serial guard v1
+   Keeps the power-of-attorney serial number unique from now on:
+   - the field opens pre-filled with (highest existing serial + 1)
+   - saving is blocked when the number already belongs to another POA
+   - old duplicate serials are left exactly as they are; the guard only stops new ones */
+(function () {
+  'use strict';
+  if (window.__mkPoaSerialGuard) return;
+  window.__mkPoaSerialGuard = true;
+
+  var FORM_ID = 'maktabyPoaFormV11';
+  var EDIT_IDS = new WeakMap();
+
+  function list() {
+    try {
+      if (typeof db !== 'undefined' && db && Array.isArray(db.powerOfAttorneys)) return db.powerOfAttorneys;
+    } catch (err) { /* state not ready yet */ }
+    return [];
+  }
+  function highest() {
+    return list().reduce(function (m, x) {
+      var n = Number(x.serial);
+      return Number.isFinite(n) && n > m ? n : m;
+    }, 0);
+  }
+  function usedBy(n, skip) {
+    return list().filter(function (p) {
+      if (Number(p.serial) !== n) return false;
+      if (skip && p.poaId && skip.has(p.poaId)) return false;
+      return true;
+    });
+  }
+  function ownerText(rows) {
+    var names = rows.map(function (p) { return String(p.name || 'بدون اسم'); }).slice(0, 3);
+    return names.join(' — ') + (rows.length > 3 ? ' وآخرين' : '');
+  }
+  function serialField(form) {
+    return form.querySelector('[name="serial"]');
+  }
+  function box(form) {
+    var el = form.querySelector('#mkPoaSerialMsg');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'mkPoaSerialMsg';
+      el.style.cssText = 'margin:8px 0 0;padding:8px 10px;border-radius:8px;font-size:13px;line-height:1.6;display:none';
+      var field = serialField(form);
+      if (field && field.parentNode) field.parentNode.appendChild(el);
+    }
+    return el;
+  }
+  function paint(form, kind, text) {
+    var el = box(form);
+    if (!el) return;
+    if (!text) { el.style.display = 'none'; el.textContent = ''; return; }
+    el.style.display = 'block';
+    el.style.background = kind === 'error' ? '#fdecea' : '#fff6e0';
+    el.style.color = kind === 'error' ? '#a12622' : '#7a5300';
+    el.style.border = '1px solid ' + (kind === 'error' ? '#f3c2bd' : '#f0dcae');
+    el.textContent = text;
+    var field = serialField(form);
+    if (field) field.style.borderColor = kind === 'error' ? '#c0392b' : '';
+  }
+
+  function check(form, arm) {
+    var field = serialField(form);
+    if (!field) return true;
+    var raw = String(field.value || '').trim();
+    var n = Number(raw);
+    if (!raw || !Number.isSafeInteger(n) || n < 1) {
+      paint(form, 'error', 'أدخل رقم مسلسل صحيحًا (رقم صحيح من ١ وأكبر).');
+      return false;
+    }
+    if (form.dataset.mkPoaEdit === '1' && raw === form.dataset.mkPoaOrigSerial) {
+      paint(form, 'ok', '');
+      return true;
+    }
+    var hits = usedBy(n, EDIT_IDS.get(form));
+    if (hits.length) {
+      if (arm && form.dataset.mkPoaConfirmed === raw) {
+        delete form.dataset.mkPoaConfirmed;
+        paint(form, 'ok', '');
+        return true;
+      }
+      if (arm) form.dataset.mkPoaConfirmed = raw; else delete form.dataset.mkPoaConfirmed;
+      paint(form, 'warn', 'رقم المسلسل ' + n + ' مستخدم بالفعل في توكيل: ' + ownerText(hits) + '. لو ده نفس التوكيل ومعه موكل تاني، اضغط «حفظ التوكيل» مرة تانية للتأكيد. لو تقصد رقمًا جديدًا، غيّر الرقم — المقترح ' + (highest() + 1) + '.');
+      return false;
+    }
+    delete form.dataset.mkPoaConfirmed;
+    paint(form, 'ok', '');
+    return true;
+  }
+
+  function decorate(form) {
+    if (!form || form.dataset.mkPoaGuard === '1') return;
+    form.dataset.mkPoaGuard = '1';
+    var field = serialField(form);
+    if (!field) return;
+    var head = form.closest('.dialog') && form.closest('.dialog').querySelector('.dialoghead h2');
+    var isEdit = !!(head && /تعديل/.test(head.textContent || ''));
+    var skip = new Set();
+    if (isEdit) {
+      var n0 = Number(String(field.value || '').trim());
+      var name0 = String((form.querySelector('[name="name"]') || {}).value || '').trim();
+      var same = list().filter(function (p) { return Number(p.serial) === n0; });
+      var exact = same.filter(function (p) { return String(p.name || '').trim() === name0; });
+      (exact.length ? exact : same).forEach(function (p) { if (p.poaId) skip.add(p.poaId); });
+    } else if (!String(field.value || '').trim()) {
+      field.value = String(highest() + 1);
+    }
+    EDIT_IDS.set(form, skip);
+    form.dataset.mkPoaOrigSerial = String(field.value || '').trim();
+    form.dataset.mkPoaEdit = isEdit ? '1' : '0';
+
+    var note = field.parentNode && field.parentNode.querySelector('small');
+    if (note) note.textContent = isEdit
+      ? 'المسلسل الحالي محفوظ كما هو. أي تغيير لازم يكون رقمًا غير مستخدم في توكيل آخر.'
+      : 'الرقم مقترح تلقائيًا (أعلى مسلسل + ١). لو الرقم مستخدم هيتعرض تحذير، وتأكيد الحفظ بضغطة تانية.';
+
+    field.addEventListener('input', function () { check(form, false); });
+    field.addEventListener('blur', function () { check(form, false); });
+  }
+
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form || form.id !== FORM_ID) return;
+    decorate(form);
+    if (!check(form, true)) {
+      e.preventDefault();
+      e.stopPropagation();
+      var field = serialField(form);
+      if (field) { field.focus(); if (field.select) field.select(); }
+    }
+  }, true);
+
+  function scan() {
+    var overlay = document.getElementById('maktabyPoaEditorV11');
+    if (overlay) {
+      var form = overlay.querySelector('form#' + FORM_ID);
+      if (form) decorate(form);
+    }
+  }
+  document.addEventListener('DOMContentLoaded', scan);
+  try {
+    new MutationObserver(function () { scan(); }).observe(document.documentElement, { childList: true, subtree: true });
+  } catch (err) { /* no observer: the submit hook still enforces the rule */ }
+  scan();
+  window.mkPoaSerialCheck = function () {
+    var form = document.querySelector('form#' + FORM_ID);
+    return form ? check(form, false) : null;
+  };
+  window.mkPoaNextSerial = function () { return highest() + 1; };
+})();
+/* maktaby — «مسلسل التوكيل» inside the add-client form (added Dec 10)
+ * The office adds a client and the power of attorney should follow it automatically:
+ * - the form carries a «مسلسل التوكيل» field, pre-filled with the highest serial + 1
+ * - typing/picking a serial that already exists joins that same POA record instead of
+ *   creating a competing one (one POA can cover several clients, they share the serial)
+ * - after the client is really saved, the POA row is written and linked to the client
+ * No database schema change: the POA register is part of the office state. */
+(function () {
+  'use strict';
+  if (window.__mkClientPoaSerial) return;
+  window.__mkClientPoaSerial = true;
+
+  var FIELD = 'mkPoaSerialClient';
+  var PENDING = null;
+
+  function poas() {
+    try { if (typeof db !== 'undefined' && db && Array.isArray(db.powerOfAttorneys)) return db.powerOfAttorneys; } catch (e) {}
+    return [];
+  }
+  function clientList() {
+    try { if (typeof db !== 'undefined' && db && Array.isArray(db.clients)) return db.clients; } catch (e) {}
+    return [];
+  }
+  function highest() {
+    return poas().reduce(function (m, x) {
+      var n = Number(x.serial);
+      return Number.isFinite(n) && n > m ? n : m;
+    }, 0);
+  }
+  function withSerial(n) {
+    return poas().filter(function (p) { return Number(p.serial) === n; });
+  }
+  function uid(prefix) {
+    var r = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2, 8);
+    return prefix + r;
+  }
+  function isAddClient() {
+    try {
+      return typeof formType !== 'undefined' && formType === 'client' &&
+        (typeof editingClientIndexV54 === 'undefined' || editingClientIndexV54 === null);
+    } catch (e) { return false; }
+  }
+
+  function serialOptions() {
+    var seen = {};
+    return poas().slice()
+      .sort(function (a, b) { return Number(b.serial) - Number(a.serial); })
+      .filter(function (p) {
+        var k = String(p.serial);
+        if (seen[k]) return false;
+        seen[k] = 1;
+        return true;
+      })
+      .slice(0, 400)
+      .map(function (p) {
+        return '<option value="' + String(p.serial) + '">' + String(p.name || '') + '</option>';
+      }).join('');
+  }
+
+  function removeField() {
+    var w = document.getElementById(FIELD + '_wrap');
+    if (w && w.parentNode) w.parentNode.removeChild(w);
+  }
+
+  function hint(input) {
+    var note = document.getElementById(FIELD + '_note');
+    if (!note) return;
+    var n = Number(String(input.value || '').trim());
+    if (!Number.isSafeInteger(n) || n < 1) {
+      note.textContent = 'اكتب رقم مسلسل صحيحًا (١ وأكبر).';
+      note.style.color = '#a12622';
+      return;
+    }
+    var same = withSerial(n);
+    if (same.length) {
+      note.textContent = 'الرقم ده مستخدم في توكيل لـ «' + String(same[0].name || 'موكل مسجل') + '» — الموكل الجديد هيتضاف على نفس التوكيل بمسلسل ' + n + '.';
+      note.style.color = '#7a5300';
+    } else {
+      note.textContent = 'رقم جديد — هيتسجل توكيل جديد بمسلسل ' + n + ' ويتربط بالموكل.';
+      note.style.color = '#3b6b3b';
+    }
+  }
+
+  function decorate() {
+    var form = document.getElementById('form');
+    var grid = document.getElementById('formFields');
+    if (!form || !grid) return;
+    if (!isAddClient()) { removeField(); return; }
+    if (document.getElementById(FIELD + '_wrap')) return;
+    var wrap = document.createElement('div');
+    wrap.className = 'field';
+    wrap.id = FIELD + '_wrap';
+    wrap.innerHTML = '<label>مسلسل التوكيل</label>' +
+      '<input name="' + FIELD + '" type="number" step="1" min="1" list="mkPoaSerialListClient" autocomplete="off" value="' + String(highest() + 1) + '">' +
+      '<datalist id="mkPoaSerialListClient">' + serialOptions() + '</datalist>' +
+      '<small class="muted" id="' + FIELD + '_note"></small>';
+    if (grid.firstChild) grid.insertBefore(wrap, grid.firstChild); else grid.appendChild(wrap);
+    var input = wrap.querySelector('[name="' + FIELD + '"]');
+    input.addEventListener('input', function () { hint(input); });
+    input.addEventListener('change', function () { hint(input); });
+    hint(input);
+  }
+
+  function block(form, message) {
+    var box = document.getElementById('mkPoaSerialClientMsg');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'mkPoaSerialClientMsg';
+      box.style.cssText = 'margin:8px 0 0;padding:8px 10px;border-radius:8px;font-size:13px;line-height:1.6;background:#fdecea;color:#a12622;border:1px solid #f3c2bd';
+      var w = document.getElementById(FIELD + '_wrap');
+      (w || form).appendChild(box);
+    }
+    box.textContent = message;
+    box.style.display = 'block';
+    var input = form.querySelector('[name="' + FIELD + '"]');
+    if (input) { input.focus(); if (input.select) input.select(); }
+  }
+  function clearBlock() {
+    var box = document.getElementById('mkPoaSerialClientMsg');
+    if (box) { box.style.display = 'none'; box.textContent = ''; }
+  }
+
+  function notice(text) {
+    var app = document.getElementById('app');
+    if (!app) return;
+    var old = document.getElementById('mkPoaAutoNote');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    var head = app.querySelector('.pagehead');
+    var box = document.createElement('div');
+    box.id = 'mkPoaAutoNote';
+    box.className = 'notice';
+    box.setAttribute('role', 'status');
+    box.style.cssText = 'margin:0 0 12px;background:#eef7ee;border:1px solid #cfe6cf';
+    box.textContent = text;
+    var open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'btn light';
+    open.style.marginInlineStart = '8px';
+    open.textContent = 'افتح سجل التوكيلات';
+    open.onclick = function () {
+      window.poaSearch = '';
+      window.poaLimit = 200;
+      try { document.querySelector('#nav button[data-page="clients"]').click(); } catch (e) {}
+    };
+    box.appendChild(open);
+    if (head) head.insertAdjacentElement('afterend', box); else app.insertBefore(box, app.firstChild);
+  }
+
+  function stickNotice(text) {
+    var until = Date.now() + 12000;
+    (function inject() {
+      if (Date.now() > until) return;
+      if (!document.getElementById('mkPoaAutoNote')) notice(text);
+      setTimeout(inject, 500);
+    })();
+  }
+
+  function applyPoa(name, serial) {
+    var client = clientList().filter(function (c) { return String(c && c.name || '').trim() === name; }).pop();
+    if (!client) return null;
+    if (!client.clientId) client.clientId = uid('client_');
+    var same = withSerial(serial);
+    if (same.some(function (p) { return p.clientId && p.clientId === client.clientId; })) return { joined: true, serial: serial, already: true };
+    var template = same[0] || null;
+    var row = {
+      poaId: uid('poa_'),
+      serial: serial,
+      name: name,
+      clientId: client.clientId,
+      poaNumber: template ? String(template.poaNumber || '') : '',
+      year: template ? String(template.year || '') : '',
+      office: template ? String(template.office || '') : '',
+      notes: ''
+    };
+    poas().push(row);
+    if (row.poaNumber && !String(client.powerOfAttorneyNo || '').trim()) client.powerOfAttorneyNo = row.poaNumber;
+    return { joined: !!template, serial: serial, poaId: row.poaId };
+  }
+
+  function persist() {
+    try { if (typeof save === 'function') { save(); return; } } catch (e) {}
+    try { if (typeof saveCloudState === 'function') saveCloudState(); } catch (e) {}
+  }
+  function repaint() {
+    try { if (typeof render === 'function') render(); } catch (e) {}
+  }
+
+  function watchPending() {
+    if (!PENDING) return;
+    var p = PENDING;
+    var found = clientList().some(function (c) { return String(c && c.name || '').trim() === p.name; });
+    if (!found) {
+      if (Date.now() - p.at > 12000) PENDING = null;
+      return;
+    }
+    PENDING = null;
+    var res = applyPoa(p.name, p.serial);
+    if (!res) return;
+    persist();
+    repaint();
+    stickNotice('اتسجل توكيل بمسلسل ' + p.serial + ' واتربط بالموكل «' + p.name + '»' + (res.joined ? ' على نفس التوكيل الموجود' : '') + '.');
+  }
+
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form || form.id !== 'form' || !isAddClient()) return;
+    var input = form.querySelector('[name="' + FIELD + '"]');
+    if (!input) return;
+    var raw = String(input.value || '').trim();
+    var n = Number(raw);
+    if (!raw || !Number.isSafeInteger(n) || n < 1) {
+      e.preventDefault(); e.stopPropagation();
+      block(form, 'أدخل رقم مسلسل التوكيل (رقم صحيح من ١ وأكبر).');
+      return;
+    }
+    clearBlock();
+    var name = String((new FormData(form).get('name') || '')).trim();
+    if (!name) return;
+    PENDING = { name: name, serial: n, at: Date.now() };
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries++;
+      watchPending();
+      if (!PENDING || tries > 60) clearInterval(timer);
+    }, 250);
+  }, true);
+
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('#modal [onclick*="closeModal"]') || t.closest('#modal .btn.light')) {
+      setTimeout(decorate, 60);
+    }
+  }, true);
+
+  try {
+    new MutationObserver(function () {
+      var modal = document.getElementById('modal');
+      if (modal && modal.classList.contains('show')) decorate();
+    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    // «حفظ وإضافة آخر» re-renders the fields inside the same modal: put the field back.
+    new MutationObserver(function () { decorate(); })
+      .observe(document.getElementById('formFields') || document.body, { childList: true });
+  } catch (e) { /* the submit hook still carries the serial */ }
+
+  var origOpen = window.openForm;
+  if (typeof origOpen === 'function') {
+    window.openForm = function (t) {
+      var r = origOpen.apply(this, arguments);
+      if (t === 'client') setTimeout(decorate, 30);
+      return r;
+    };
+  }
+  window.mkClientPoaState = function () { return { pending: PENDING, highest: highest() }; };
+  decorate();
+})();
+/* MAKTABY — inline task editing in the tasks table.
+   Edit the due date, priority, task text, status and assignee in place:
+   no modal, no 12-field form. Enter or leaving the field saves, Esc cancels.
+   Same save rules as the form: task history entry, completion archive, cloud delta.
+   Limited staff keep the form because their edits go through approval requests. */
+(()=>{'use strict';
+  if (window.__mkTaskInlineEdit) return;
+  window.__mkTaskInlineEdit = true;
+
+  const STATUSES = ['مطلوب', 'جارٍ التنفيذ', 'تم التنفيذ', 'منتهي'];
+  const PRIORITIES = ['عادية', 'متوسطة', 'عاجلة'];
+  const TABLE_SEL = '#app .task-table-scroll table';
+
+  function canEditInline() {
+    try { return typeof canManageOffice === 'function' && canManageOffice(); } catch (_) { return false; }
+  }
+  function taskIndexFromRow(tr) {
+    const btn = tr.querySelector('[onclick*="editTask("]');
+    if (!btn) return -1;
+    const m = /editTask\((\d+)\)/.exec(btn.getAttribute('onclick') || '');
+    return m ? Number(m[1]) : -1;
+  }
+  function options(list, current) {
+    const all = list.slice();
+    if (current && all.indexOf(current) === -1) all.push(current);
+    return all;
+  }
+  function commit(index, field, value) {
+    if (!canEditInline()) return;
+    const tasks = (typeof db !== 'undefined' && db && Array.isArray(db.tasks)) ? db.tasks : null;
+    if (!tasks) return;
+    const current = tasks[index];
+    if (!current) return;
+    const next = String(value == null ? '' : value).trim();
+    const before = String(current[field] == null ? '' : current[field]);
+    if (before === next) return;
+    const updated = Object.assign({}, current);
+    updated[field] = next;
+    try { if (typeof ensureTaskIdentityV10 === 'function') updated._id = ensureTaskIdentityV10(current); } catch (_) {}
+    try {
+      if (typeof recordTaskHistoryV106 === 'function' && typeof taskChangeSummaryV106 === 'function') {
+        recordTaskHistoryV106(updated, 'تعديل مباشر', taskChangeSummaryV106(current, updated));
+      }
+    } catch (_) {}
+    let archived = false;
+    try {
+      if (typeof taskStatusIsCompletedV10 === 'function' && taskStatusIsCompletedV10(updated.status)) {
+        updated.status = 'تم التنفيذ';
+        updated.completionDate = updated.completionDate || (typeof today === 'function' ? today() : new Date().toISOString().slice(0, 10));
+        updated.completionNote = String(updated.completionNote || updated.notes || '').trim();
+        updated.completedBy = updated.completedBy || updated.assignee || (typeof currentUser !== 'undefined' && currentUser && currentUser.name) || 'غير محدد';
+        if (typeof archiveCompletedTaskV109 === 'function') {
+          archiveCompletedTaskV109(updated, index, (typeof currentUser !== 'undefined' && currentUser && currentUser.name) || 'الإدارة');
+          archived = true;
+        }
+      }
+    } catch (_) {}
+    if (!archived) tasks[index] = updated;
+    // Moving a task into the archive touches another section, so the single-row
+    // path cannot express it: keep the full save for that case.
+    if (archived) { if (typeof save === 'function') save(); return; }
+    persistTaskRow(index, updated, beforeTask(field, current));
+  }
+
+  function beforeTask(field, current) {
+    const o = {};
+    o[field] = current[field] == null ? '' : current[field];
+    return o;
+  }
+
+  // One round trip with only the edited task. The DB function is added separately;
+  // until it exists (or if it errors) we fall back to the normal delta save.
+  async function persistTaskRow(index, updated, before) {
+    // history lives inside the row, so it must travel with the patch or the edit
+    // history would be lost on the next reload.
+    const patch = {};
+    Object.keys(updated).forEach(k => {
+      if (k === '_id') return;
+      patch[k] = updated[k];
+    });
+    try {
+      if (typeof sb === 'undefined' || !sb || !sb.rpc) throw new Error('no client');
+      const expected = (typeof cloudStateVersions !== 'undefined' && cloudStateVersions) ? cloudStateVersions.office_shared_state : null;
+      const r = await sb.rpc('maktaby_patch_task', {
+        p_task_id: String(updated._id || ''),
+        p_task_index: index,
+        p_before: before,
+        p_patch: patch,
+        p_expected_updated_at: expected
+      });
+      if (r && !r.error) {
+        if (r.data && r.data.office_shared_state_updated_at && typeof cloudStateVersions !== 'undefined') {
+          cloudStateVersions.office_shared_state = r.data.office_shared_state_updated_at;
+        }
+        try { if (typeof setCloudStatus === 'function') setCloudStatus('تم الحفظ والمزامنة'); } catch (_) {}
+        try { if (typeof render === 'function') render(); } catch (_) {}
+        return;
+      }
+      const msg = String((r && r.error && (r.error.message || r.error.code)) || '');
+      const code = String((r && r.error && r.error.code) || '');
+      // Someone else saved this section first: stop, do not fall back and overwrite.
+      if (code === '40001' || /revision conflict|changed on server/i.test(msg)) {
+        try { if (typeof alert === 'function') alert('حد تاني حفظ نفس القسم قبل التعديل. التعديل لم يُحفظ — أعد تحميل البيانات وكرر.'); } catch (_) {}
+        try { if (typeof loadCloudState === 'function') loadCloudState().catch(function () {}); } catch (_) {}
+        return;
+      }
+      if (!/does not exist|PGRST202|404|schema cache/i.test(msg)) throw new Error(msg || 'patch failed');
+    } catch (e) {
+      console.warn('[MAKTABY inline task edit] row save unavailable, using full section save:', e && e.message);
+    }
+    if (typeof save === 'function') save();
+  }
+
+  function textEditor(value, onCommit, onCancel) {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = value;
+    input.className = 'mk-inline-input';
+    input.style.cssText = 'width:100%;font:inherit;padding:5px 7px;border:1px solid #cdd8e4;border-radius:7px;background:#fff';
+    let done = false;
+    const fire = () => { if (done) return; done = true; onCommit(input.value); };
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); fire(); input.blur(); }
+      else if (e.key === 'Escape') { done = true; onCancel(); }
+    });
+    input.addEventListener('blur', () => { if (!done) fire(); });
+    return input;
+  }
+  function selectEditor(list, value, onCommit) {
+    const sel = document.createElement('select');
+    sel.className = 'mk-inline-select';
+    sel.style.cssText = 'font:inherit;padding:4px 6px;border:1px solid #cdd8e4;border-radius:7px;background:#fff';
+    options(list, value).forEach(v => {
+      const o = document.createElement('option');
+      o.value = v; o.textContent = v;
+      if (v === value) o.selected = true;
+      sel.appendChild(o);
+    });
+    sel.addEventListener('change', () => onCommit(sel.value));
+    return sel;
+  }
+  function dateEditor(value, onCommit) {
+    const input = document.createElement('input');
+    input.type = 'date';
+    input.value = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
+    input.className = 'mk-inline-date';
+    input.style.cssText = 'font:inherit;padding:4px 6px;border:1px solid #cdd8e4;border-radius:7px;background:#fff';
+    input.addEventListener('change', () => onCommit(input.value));
+    return input;
+  }
+
+  function decorate() {
+    if (typeof page === 'undefined' || page !== 'tasks') return;
+    if (!canEditInline()) return;
+    const tables = Array.from(document.querySelectorAll(TABLE_SEL));
+    if (!tables.length) return;
+    const rows = tables.reduce((all, t) => all.concat(Array.from(t.querySelectorAll('tbody tr'))), []);
+    rows.forEach(tr => {
+      if (tr.dataset.mkInlineEdit === '1') return;
+      const index = taskIndexFromRow(tr);
+      if (index < 0) return;
+      const tasks = (typeof db !== 'undefined' && db && Array.isArray(db.tasks)) ? db.tasks : null;
+      const task = tasks ? tasks[index] : null;
+      if (!task) return;
+      tr.dataset.mkInlineEdit = '1';
+      const cells = Array.from(tr.children);
+      const rebuild = () => { try { if (typeof render === 'function') render(); } catch (_) {} };
+      const cancel = () => rebuild();
+      // 0: due date, 1: priority, 3: task text, 5: status
+      if (cells[0]) {
+        const old = cells[0].textContent.trim();
+        cells[0].textContent = '';
+        cells[0].appendChild(dateEditor(String(task.date || old), v => commit(index, 'date', v)));
+      }
+      if (cells[1]) {
+        const old = cells[1].textContent.trim();
+        cells[1].textContent = '';
+        cells[1].appendChild(selectEditor(PRIORITIES, String(task.priority || old), v => commit(index, 'priority', v)));
+      }
+      if (cells[3]) {
+        const old = cells[3].textContent.trim();
+        cells[3].textContent = '';
+        cells[3].appendChild(textEditor(String(task.task || old), v => commit(index, 'task', v), cancel));
+      }
+      if (cells[5]) {
+        const old = cells[5].textContent.trim();
+        cells[5].textContent = '';
+        cells[5].appendChild(selectEditor(STATUSES, String(task.status || old), v => commit(index, 'status', v)));
+      }
+      // 6: assignee lives with the row actions; add a compact selector before the buttons
+      if (cells[6] && !cells[6].querySelector('.mk-inline-assignee')) {
+        const names = [];
+        try { (db.employees || []).forEach(e => { const n = String((e && e.name) || '').trim(); if (n) names.push(n); }); } catch (_) {}
+        const wrap = document.createElement('div');
+        wrap.className = 'mk-inline-assignee';
+        wrap.style.cssText = 'display:flex;gap:4px;align-items:center;margin-bottom:4px';
+        const label = document.createElement('span');
+        label.textContent = 'المسؤول:';
+        label.style.cssText = 'font-size:11px;color:#5b6b82';
+        const sel = selectEditor(names, String(task.assignee || ''), v => commit(index, 'assignee', v));
+        wrap.appendChild(label);
+        wrap.appendChild(sel);
+        cells[6].insertBefore(wrap, cells[6].firstChild);
+      }
+    });
+  }
+
+  // exposed so the behaviour can be exercised in a test harness
+  window.__mkTaskInlineCommit = commit;
+  window.__mkTaskInlineDecorate = decorate;
+
+  const originalRender = render;
+  render = function () {
+    const result = originalRender.apply(this, arguments);
+    try { decorate(); } catch (e) { console.warn('[MAKTABY inline task edit]', e); }
+    return result;
+  };
+  try { decorate(); } catch (_) {}
+})();
+/* MAKTABY — مدخل ميعاد الطعن داخل تفاصيل القضية المفتوحة.
+   يعرض أقرب ميعاد لم يُقدَّم، ويسمح بتسجيل تقديمه بتاريخه الفعلي،
+   فيختفي التنبيه من كل العروض لأنها كلها مشتقة من نفس البيانات. */
+(()=>{'use strict';
+  if (window.__mkAppealEntryV2) return;
+  window.__mkAppealEntryV2 = true;
+  const WINDOW_DAYS = 10;
+  const parseDay = v => { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v || ''))) return null; const d = new Date(String(v) + 'T12:00:00'); return isNaN(d) ? null : d; };
+  const daysLeft = v => { const d = parseDay(v); if (!d) return null; const t = new Date(); t.setHours(12, 0, 0, 0); return Math.round((d - t) / 86400000); };
+  const isFiled = x => !!(x && (x.filed === true || x.filedDate));
+  function openEntries(c) {
+    const id = String(c.caseId || c.id || ''), num = String(c.number || '').trim(), seen = {}, out = [];
+    const push = x => { if (!x || isFiled(x) || !x.dueDate) return; const k = String(x.id || 'd' + out.length); if (seen[k]) return; seen[k] = 1; out.push(x); };
+    (db.appealCalculations || []).forEach(x => { if ((id && String(x.caseId || '') === id) || (num && String(x.caseNumber || '').trim() === num)) push(x); });
+    (Array.isArray(c.appealDeadlines) ? c.appealDeadlines : []).forEach(push);
+    return out.map(x => ({ x, d: daysLeft(x.dueDate) })).filter(o => o.d !== null).sort((a, b) => a.d - b.d);
+  }
+  window.mkAppealNearestForCase = function (c) { const l = openEntries(c || {}); return l.length ? Object.assign({ _days: l[0].d }, l[0].x) : null; };
+  function localMark(id) {
+    const rec = (db.appealCalculations || []).find(x => String(x.id) === String(id));
+    if (!rec) return;
+    const def = (typeof today === 'function') ? today() : new Date().toISOString().slice(0, 10);
+    const v = prompt('تاريخ تقديم الطعن الفعلي (سنة-شهر-يوم):', def);
+    if (v === null) return;
+    if (!parseDay(v)) { alert('اكتب التاريخ بصيغة 2026-01-31.'); return; }
+    rec.filed = true; rec.filedDate = String(v).trim(); rec.filedAt = new Date().toISOString();
+    rec.filedBy = (typeof currentUser !== 'undefined' && currentUser && currentUser.name) || '';
+    rec.status = 'تم التقديم — ' + rec.filedDate;
+    (db.cases || []).forEach(c => (Array.isArray(c.appealDeadlines) ? c.appealDeadlines : []).forEach(a => {
+      if (String(a.id || '') === String(rec.id || '')) { a.filed = true; a.filedDate = rec.filedDate; a.filedAt = rec.filedAt; a.status = rec.status; }
+    }));
+    try { if (typeof save === 'function') save(); } catch (e) { console.warn('[MAKTABY appeal filed]', e); }
+  }
+  const mark = id => { if (typeof window.mkAppealMarkFiled === 'function') return window.mkAppealMarkFiled(id); return localMark(id); };
+  function card(entry) {
+    const d = daysLeft(entry.dueDate), late = d < 0, near = d >= 0 && d <= WINDOW_DAYS;
+    const color = late ? '#a12622' : (near ? '#8a5a00' : '#24547c'), bg = late ? '#fdecea' : (near ? '#fff6e5' : '#eef4fb');
+    const left = late ? 'متأخر ' + Math.abs(d) + ' يوم' : (d === 0 ? 'آخر يوم' : 'باقي ' + d + ' يوم');
+    const w = document.createElement('div');
+    w.id = 'mkAppealEntry'; w.dir = 'rtl';
+    w.style.cssText = 'margin:10px 0;padding:11px 13px;border-radius:12px;border:1px solid ' + color + '33;background:' + bg + ';color:' + color + ';font-size:13.5px;line-height:1.7';
+    w.innerHTML = '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between"><div>'
+      + '<b>⏳ ميعاد الطعن: ' + (entry.appealType || 'طعن') + '</b> <span style="opacity:.85">آخر يوم تقديري</span> <b>' + String(entry.dueDate) + '</b> <b>— ' + left + '</b>'
+      + '<div style="font-size:12px;opacity:.8">تقديري حسب القاعدة المسجلة، راجعه قبل التقديم.' + (entry.rule && entry.rule.source ? ' السند: ' + entry.rule.source : '') + '</div></div>'
+      + '<div style="display:flex;gap:6px"><button type="button" class="btn goldbtn" id="mkAppealFiledBtn">✔ تسجيل تقديم الطعن</button>'
+      + '<button type="button" class="btn light" id="mkAppealCalcBtn">⚖️ الحاسبة</button></div></div>';
+    w.querySelector('#mkAppealFiledBtn').addEventListener('click', () => { try { mark(entry.id); } catch (e) { console.warn(e); } });
+    w.querySelector('#mkAppealCalcBtn').addEventListener('click', () => { try { window.openAppealPanelForCaseV10(window.__mkAppealIdx); } catch (e) { console.warn(e); } });
+    return w;
+  }
+  function decorate() {
+    if (typeof page === 'undefined' || page !== 'cases') return;
+    const old = document.getElementById('mkAppealEntry');
+    const detail = document.querySelector('#app .v109-detail');
+    if (!detail) { if (old) old.remove(); return; }
+    const btn = detail.querySelector('[onclick^="openAppealPanelForCaseV10("]');
+    const m = btn && /openAppealPanelForCaseV10\((\d+)\)/.exec(btn.getAttribute('onclick') || '');
+    const idx = m ? Number(m[1]) : -1;
+    const c = idx >= 0 ? (db.cases || [])[idx] : null;
+    const entry = c ? window.mkAppealNearestForCase(c) : null;
+    if (!entry) { if (old) old.remove(); return; }
+    window.__mkAppealIdx = idx;
+    const fresh = card(entry);
+    if (old) { old.replaceWith(fresh); return; }
+    const head = detail.querySelector('.v109-detail-head');
+    if (head && head.nextSibling) detail.insertBefore(fresh, head.nextSibling);
+    else detail.insertBefore(fresh, detail.firstChild);
+  }
+  const origRender = render;
+  render = function () { const r = origRender.apply(this, arguments); try { decorate(); } catch (e) { console.warn('[MAKTABY appeal entry]', e); } return r; };
+  try { decorate(); } catch (e) { console.warn('[MAKTABY appeal entry]', e); }
+})();
+/* MAKTABY — مصدر واحد لفلوس الموكل + ربط «وارد» الأتعاب بالاتفاق والتحصيل.
+   اتفاق واحد نشط -> الدفعة عليه. مفيش اتفاق -> اتفاق جديد (الإجمالي يتحدد بعدين). أكتر من واحد -> يختار.
+   «إيراد آخر» مش بيتحسب أتعاب. mkMoneyRefresh بيحدّث الكروت بعد الحفظ. mkMoneyReconcile قراءة فقط. */
+(() => {
+  'use strict';
+  if (window.__mkMoneySingle) return;
+  window.__mkMoneySingle = true;
+  const N = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+  const nrm = v => N(v).replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').toLocaleLowerCase('ar');
+  const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+  const fmt = v => (Number(v) || 0).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ج';
+  const uid = p => p + (globalThis.crypto?.randomUUID?.() || (Date.now() + '-' + Math.random().toString(36).slice(2)));
+  const who = () => (typeof currentUser !== 'undefined' && currentUser && currentUser.name) || '';
+  const nowIso = () => new Date().toISOString();
+  const agree = () => { if (!Array.isArray(db.clientFeeAgreements)) db.clientFeeAgreements = []; return db.clientFeeAgreements; };
+  const pays = () => { if (!Array.isArray(db.clientFeePayments)) db.clientFeePayments = []; return db.clientFeePayments; };
+  const activeAgreements = () => agree().filter(a => a && !a.deletedAt && !a.voidedAt);
+  const clientKey = c => String((c && (c.clientId || (c.id != null && c.id !== '' ? c.id : ''))) || (c && c.name) || '');
+  const findClient = name => (db.clients || []).find(c => nrm(c.name) === nrm(name)) || null;
+  function ownsAgreement(a, c) {
+    if (!a || !c) return false;
+    if (a.ownerType || a.ownerId) {
+      const owner = String(a.ownerId == null ? '' : a.ownerId);
+      return a.ownerType === 'client' && (owner === clientKey(c) || nrm(owner) === nrm(c.name));
+    }
+    return nrm(a.client) === nrm(c.name);
+  }
+  function clientMoney(c) {
+    const rows = c ? activeAgreements().filter(a => ownsAgreement(a, c)) : [];
+    let agreed = 0, collected = 0, pendingTotal = false;
+    const detail = rows.map(a => {
+      const total = Math.max(0, num(a.total));
+      const paid = pays().filter(p => !p.voidedAt && String(p.agreementId) === String(a.id)).reduce((n, p) => n + Math.max(0, num(p.amount)), 0);
+      const pending = !!a.pendingTotal && total === 0;
+      if (pending) pendingTotal = true;
+      agreed += total; collected += paid;
+      return { agreement: a, total, paid, pendingTotal: pending, remaining: total ? Math.max(0, total - paid) : 0 };
+    });
+    return { rows: detail, agreed, collected, remaining: detail.reduce((n, d) => n + (d.total ? d.remaining : 0), 0), pendingTotal };
+  }
+  window.mkMoneyClientMoney = clientMoney;
+  function chooseAgreement(list, clientName) {
+    const lines = list.map((a, i) => (i + 1) + '- ' + N(a.description || 'اتفاق') + ' — المتفق: ' + fmt(a.total) + (a.createdAt ? ' — ' + String(a.createdAt).slice(0, 10) : ''));
+    const ans = prompt('العميل ' + clientName + ' عنده ' + list.length + ' اتفاقات نشطة. اكتب رقم الاتفاق اللي الدفعة تتحسب عليه:\n' + lines.join('\n'), '');
+    if (ans === null) return { cancelled: true };
+    const i = Number(String(ans).trim()) - 1;
+    if (!Number.isInteger(i) || i < 0 || i >= list.length) { alert('اختيار غير صحيح. لم يتم تسجيل الوارد.'); return { cancelled: true }; }
+    return { agreement: list[i] };
+  }
+  function newAgreement(client, title) {
+    const rec = { id: uid('fee10-'), client: N(client.name), ownerType: 'client', ownerId: clientKey(client) || N(client.name), total: 0, pendingTotal: true, description: 'اتفاق من وارد — ' + N(title || 'أتعاب'), createdBy: who(), createdAt: nowIso() };
+    agree().push(rec);
+    return rec;
+  }
+  window.mkMoneyLinkIncome = function (obj, prev) {
+    if (!obj || N(obj.category) !== 'أتعاب' || !N(obj.client)) return null;
+    const client = findClient(obj.client);
+    if (!client) return null;
+    const amount = Math.max(0, num(obj.amount));
+    const linkedId = N(prev && prev.feePaymentId);
+    if (linkedId) {
+      const pay = pays().find(p => String(p.id) === linkedId);
+      if (pay) { pay.amount = amount; pay.date = N(obj.date) || pay.date; pay.notes = N(obj.title) || pay.notes || ''; return { agreementId: pay.agreementId, paymentId: pay.id }; }
+    }
+    const list = activeAgreements().filter(a => ownsAgreement(a, client));
+    let agreement;
+    if (list.length === 1) agreement = list[0];
+    else if (list.length === 0) agreement = newAgreement(client, obj.title);
+    else { const pick = chooseAgreement(list, client.name); if (pick.cancelled) return { cancelled: true }; agreement = pick.agreement; }
+    const pay = { id: uid('pay10-'), agreementId: agreement.id, client: client.name, amount, date: N(obj.date) || (typeof today === 'function' ? today() : nowIso().slice(0, 10)), method: 'وارد — ' + N(obj.category || 'أتعاب'), notes: N(obj.title) || '', receivedBy: who(), createdAt: nowIso(), transactionId: N(obj.id) || '' };
+    pays().push(pay);
+    return { agreementId: agreement.id, paymentId: pay.id };
+  };
+  function paintStrip() {
+    const strip = document.getElementById('mkClientStrip');
+    if (!strip || typeof page === 'undefined' || page !== 'clientProfile') return;
+    const c = (db.clients || []).find(x => x.name === selectedClientNameV54);
+    if (!c) return;
+    const m = clientMoney(c);
+    [...strip.querySelectorAll('.mk2-card')].forEach(card => {
+      const label = N(card.querySelector('span')?.textContent), b = card.querySelector('b');
+      if (!b) return;
+      if (label === 'المتفق عليه') b.textContent = (m.pendingTotal && !m.agreed) ? 'غير محدد' : fmt(m.agreed);
+      else if (label === 'المدفوع') b.textContent = fmt(m.collected);
+      else if (label === 'المتبقي') {
+        b.textContent = (m.pendingTotal && !m.agreed) ? '—' : fmt(m.remaining);
+        card.classList.toggle('red', !(m.pendingTotal && !m.agreed) && m.remaining > 0);
+        card.classList.toggle('green', (m.pendingTotal && !m.agreed) || m.remaining <= 0);
+      }
+    });
+  }
+  function refresh() {
+    try { paintStrip(); } catch (e) { console.warn('[MAKTABY money refresh strip]', e); }
+    try {
+      const box = document.getElementById('feeAccountsV10');
+      if (box && typeof window.mountFeeAccountsV10 === 'function' && typeof page !== 'undefined' && page === 'clientProfile') {
+        const c = (db.clients || []).find(x => x.name === selectedClientNameV54);
+        if (c) window.mountFeeAccountsV10({ type: 'client', id: clientKey(c), name: c.name, container: box });
+      }
+    } catch (e) { console.warn('[MAKTABY money refresh fee card]', e); }
+    try { decorateFeeCard(); } catch (e) { console.warn(e); }
+  }
+  window.mkMoneySetAgreementTotal = async function (id) {
+    const a = activeAgreements().find(x => String(x.id) === String(id));
+    if (!a) return;
+    const v = prompt('المبلغ الإجمالي المتفق عليه لهذا الاتفاق (جنيه):', String(Number(a.total) || ''));
+    if (v === null) return;
+    const n = Math.round(Number(v) * 100) / 100;
+    if (!Number.isFinite(n) || n < 0) { alert('أدخل مبلغًا صحيحًا.'); return; }
+    a.total = n; a.pendingTotal = n <= 0; a.totalSetAt = nowIso(); a.totalSetBy = who();
+    try { if (typeof save === 'function') await save(); } catch (e) { alert('تعذر الحفظ: ' + (e && e.message || e)); return; }
+    refresh();
+  };
+  function decorateFeeCard() {
+    try {
+      const box = document.getElementById('feeAccountsV10');
+      if (!box) return;
+      activeAgreements().forEach(a => {
+        if (!(a.pendingTotal && !(Number(a.total) > 0))) return;
+        const anchorBtn = box.querySelector('[data-fee-payment="' + a.id + '"]');
+        const cell = anchorBtn && anchorBtn.parentElement;
+        if (!cell || cell.querySelector('[data-mk-set-total]')) return;
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn light'; b.setAttribute('data-mk-set-total', ''); b.textContent = 'تحديد الإجمالي';
+        b.addEventListener('click', () => window.mkMoneySetAgreementTotal(a.id));
+        cell.prepend(b);
+      });
+    } catch (e) { console.warn('[MAKTABY money fee card decorate]', e); }
+  }
+  window.mkMoneyRefresh = refresh;
+  /* ---------- lifecycle: snapshot / apply / void / repair ---------- */
+  function snapshot() {
+    return { agree: JSON.parse(JSON.stringify(agree())), pays: JSON.parse(JSON.stringify(pays())), tx: JSON.parse(JSON.stringify(db.transactions || [])) };
+  }
+  function restore(s) {
+    if (!s) return;
+    db.clientFeeAgreements = s.agree; db.clientFeePayments = s.pays; db.transactions = s.tx;
+  }
+  window.mkMoneySnapshot = snapshot;
+  window.mkMoneyRestore = restore;
+  window.mkMoneyApplyIncome = function (obj, prev) {
+    if (!obj) return { ok: true, patch: null };
+    const isFee = N(obj.category) === 'أتعاب';
+    const linkedPrev = !!(prev && (prev.feePaymentId || prev.agreementId));
+    if (linkedPrev) {
+      const sameClient = nrm(obj.client) === nrm(prev.client);
+      if (!isFee || !sameClient) {
+        return { blocked: true, message: 'الصف ده مربوط بدفعة أتعاب. مش مسموح تغيّر نوعه لـ«إيراد آخر» ولا اسم العميل عليه. الغِ الحركة وأنشئ واحدة جديدة، والدفعة هتتشال مع الإلغاء.' };
+      }
+    }
+    if (!isFee || !N(obj.client)) return { ok: true, patch: null };
+    const dup = (db.transactions || []).find(t => t && t !== prev && t.kind === 'وارد' && !t.voidedAt &&
+      nrm(t.client) === nrm(obj.client) && num(t.amount) === num(obj.amount) && N(t.date) === N(obj.date) &&
+      (!N(obj.title) || N(t.title) === N(obj.title)));
+    if (dup) {
+      return { blocked: true, message: 'فيه حركة وارد مسجلة بالفعل بنفس العميل والمبلغ والتاريخ' + (N(obj.title) ? ' والبيان' : '') + '. مش هتتسجل تاني عشان الفلوس ما تتعدش مرتين. لو دي دفعة تانية فعلًا، غيّر البيان أو التاريخ.' };
+    }
+    const link = window.mkMoneyLinkIncome(obj, prev);
+    if (link && link.cancelled) return { cancelled: true };
+    if (!link || !link.agreementId) return { ok: true, patch: null };
+    return { ok: true, patch: { agreementId: link.agreementId, paymentId: link.paymentId } };
+  };
+  window.mkMoneyVoidIncome = function (indexOrId, reason) {
+    const idx = typeof indexOrId === 'number' ? indexOrId : (db.transactions || []).findIndex(t => String(t.id) === String(indexOrId));
+    const tx = idx >= 0 ? (db.transactions || [])[idx] : null;
+    if (!tx) return { voided: false, paymentId: null };
+    const pid = N(tx.feePaymentId);
+    const pay = pid ? pays().find(p => String(p.id) === pid) : null;
+    if (!pay || pay.voidedAt) return { voided: false, paymentId: null };
+    pay.voidedAt = nowIso();
+    pay.voidedBy = who();
+    pay.voidReason = N(reason) || 'إلغاء حركة الوارد';
+    pay.voidedWithIncome = N(tx.id);
+    return { voided: true, paymentId: pay.id };
+  };
+  function repair() {
+    let changed = false;
+    const txById = new Map((db.transactions || []).map(t => [String(t.id), t]));
+    const seen = new Set();
+    pays().forEach(p => {
+      const tid = N(p.transactionId);
+      if (!tid || p.voidedAt) return;
+      const tx = txById.get(tid);
+      if (!tx) { p.voidedAt = nowIso(); p.voidedBy = 'mkMoneyRepair'; p.voidReason = 'حركة الوارد مش موجودة'; changed = true; return; }
+      if (tx.voidedAt) { p.voidedAt = nowIso(); p.voidedBy = 'mkMoneyRepair'; p.voidReason = 'حركة الوارد ملغية'; changed = true; return; }
+      if (seen.has(tid)) { p.voidedAt = nowIso(); p.voidedBy = 'mkMoneyRepair'; p.voidReason = 'دفعة مكررة على نفس الحركة'; changed = true; return; }
+      seen.add(tid);
+    });
+    (db.transactions || []).forEach(t => {
+      const pid = N(t.feePaymentId);
+      if (!pid) return;
+      const pay = pays().find(p => String(p.id) === pid);
+      if (!pay || pay.voidedAt) { delete t.feePaymentId; delete t.agreementId; changed = true; }
+    });
+    return changed;
+  }
+  window.mkMoneyRepair = repair;
+  function reconcileRows() {
+    return (db.transactions || []).filter(t => t && t.kind === 'وارد' && !t.voidedAt).map(t => {
+      const client = findClient(t.client);
+      const list = client ? activeAgreements().filter(a => ownsAgreement(a, client)) : [];
+      return { id: t.id, date: N(t.date), client: N(t.client), amount: num(t.amount), title: N(t.title), category: N(t.category), hasClientFile: !!client, agreements: list.length, agreementLabel: list.length === 1 ? N(list[0].description || 'اتفاق') : '', linked: !!(N(t.feePaymentId) || N(t.agreementId)) };
+    }).filter(r => r.hasClientFile && r.agreements > 0 && !r.linked);
+  }
+  window.mkMoneyReconcileRows = reconcileRows;
+  window.mkMoneyReconcile = function () {
+    const rows = reconcileRows(), total = rows.reduce((n, r) => n + r.amount, 0);
+    let m = document.getElementById('mkMoneyReconcileModal');
+    if (m) m.remove();
+    m = document.createElement('div');
+    m.id = 'mkMoneyReconcileModal';
+    m.setAttribute('dir', 'rtl');
+    m.style.cssText = 'position:fixed;inset:0;z-index:2147482100;background:#0007;display:flex;align-items:center;justify-content:center;padding:12px';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:#fff;color:#172536;border-radius:14px;max-width:900px;width:100%;max-height:88vh;overflow:auto;padding:16px';
+    const body = rows.length
+      ? '<div style="overflow:auto"><table><thead><tr><th>التاريخ</th><th>العميل</th><th>المبلغ</th><th>البيان</th><th>الاتفاق المقترح</th></tr></thead><tbody>' + rows.map(r => '<tr><td>' + r.date + '</td><td>' + r.client + '</td><td>' + fmt(r.amount) + '</td><td>' + (r.title || r.category) + '</td><td>' + (r.agreements === 1 ? r.agreementLabel : r.agreements + ' اتفاقات — يحتاج اختيار') + '</td></tr>').join('') + '</tbody></table></div>'
+      : '<p>مفيش صفوف مطابقة.</p>';
+    box.innerHTML = '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="flex:1;font-size:16px">🔗 مطابقة الوارد مع الأتعاب (قراءة فقط)</b><button type="button" class="btn light" data-x>إغلاق</button></div>'
+      + '<div style="font-size:12.5px;color:#556;margin-bottom:8px">صفوف «وارد» لموكلين عندهم اتفاقات ومش مربوطة بدفعة: ' + rows.length + ' صف بإجمالي ' + fmt(total) + '. التقرير بيقرأ بس ومش بيربط ولا بيعدّل أي حاجة.</div>' + body;
+    m.appendChild(box);
+    document.body.appendChild(m);
+    m.addEventListener('mousedown', e => { if (e.target === m) m.remove(); });
+    box.querySelector('[data-x]').onclick = () => m.remove();
+  };
+  function injectReconcileButton() {
+    try {
+      if (typeof page === 'undefined' || page !== 'accounts') return;
+      if (typeof isAdmin === 'function' && !isAdmin()) return;
+      if (document.getElementById('mkMoneyReconcileBtn')) return;
+      const app = document.getElementById('app');
+      if (!app) return;
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.id = 'mkMoneyReconcileBtn'; btn.className = 'btn light'; btn.textContent = '🔗 مطابقة الوارد مع الأتعاب';
+      btn.style.cssText = 'margin:6px 0';
+      btn.addEventListener('click', () => window.mkMoneyReconcile());
+      const head = app.querySelector('.pagehead');
+      if (head) head.appendChild(btn); else app.prepend(btn);
+    } catch (e) { console.warn('[MAKTABY money reconcile button]', e); }
+  }
+  const origRender = render;
+  render = function () { try { repair(); } catch (e) { console.warn('[MAKTABY money repair]', e); } const r = origRender.apply(this, arguments); try { injectReconcileButton(); } catch (e) { console.warn(e); } try { decorateFeeCard(); } catch (e) { console.warn(e); } return r; };
+  try { repair(); } catch (e) { console.warn('[MAKTABY money repair]', e); }
+  try { injectReconcileButton(); } catch (e) { console.warn(e); }
+})();
+/* MAKTABY OCR: الملف ده اتشال وحل محله js/maktaby-ocr-upload.js (loaded after login, not in the boot bundle) */
