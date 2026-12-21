@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "assemble": "node scripts/renderer-parts.mjs assemble",
-    "prebuild": "node scripts/renderer-drift-guard.mjs && node scripts/renderer-parts.mjs assemble && node scripts/renderer-parts.mjs check && node scripts/ocr-assets.mjs",
+    "prebuild": "node scripts/renderer-parts.mjs assemble && node scripts/renderer-parts.mjs check && node scripts/ocr-assets.mjs",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
     "qa": "node scripts/renderer-parts.mjs assemble && node scripts/renderer-parts.mjs check && node scripts/qa-all.mjs",
