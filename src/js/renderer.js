@@ -244,6 +244,108 @@ function mergeFinancialSources(legacySharedData,dedicatedFinancialData){
  return result;
 }
 // Atomic state persistence: the database function validates all expected revisions under one transaction.
+
+// v14: a save must never drop what the user just typed. When another device saves first, the
+// old code threw a conflict, kept the change only in this tab, and the next refresh replaced
+// it with the server copy. Now the conflict path reads the server copy, keeps every section
+// this session did not touch, re-applies only the items this session changed (matched by
+// stable identity) and retries once with the fresh revision.
+let __mkUnsavedLocalChangesV14 = false;
+function __mkSectionKeysV14(){
+ return {
+  cases:x=>String((x&&(x.caseId||x.id))||('n:'+String((x&&x.number)||'')+'|'+String((x&&x.court)||''))),
+  clients:x=>String((x&&(x.name||x.id))||''),
+  tasks:x=>String((x&&(x._id||x.id))||('t:'+String((x&&x.task)||'')+'|'+String((x&&x.court)||''))),
+  taskArchive:x=>String((x&&(x._id||x.id||x.sourceKey))||''),
+  announcements:x=>String((x&&(x.id||('a:'+String(x.number||'')+'|'+String(x.client||''))))||''),
+  enumerations:x=>String((x&&(x._maktabyId||x.id))||''),
+  powerOfAttorneys:x=>String((x&&(x.id||x.serial))||''),
+  clientTimeline:x=>String((x&&(x.id||x.key||x.caseId||JSON.stringify(x).slice(0,80)))||''),
+  clientArchive:x=>String((x&&(x.name||x.id))||''),
+  caseArchive:x=>String((x&&(x.caseId||x.id||x.number))||''),
+  poaArchive:x=>String((x&&(x.id||x.serial))||''),
+  announcementArchive:x=>String((x&&(x.id||x.number))||''),
+  achievements:x=>String((x&&(x.id||x._id))||'')
+ };
+}
+function __mkMergeArrayV14(serverArr,localArr,snapArr,keyFn){
+ const key=keyFn||(x=>JSON.stringify(x).slice(0,120));
+ const snap=new Map((snapArr||[]).map(x=>[key(x),JSON.stringify(x)]));
+ const byKey=new Map((serverArr||[]).map(x=>[key(x),x]));
+ const order=(serverArr||[]).map(key);
+ (localArr||[]).forEach(x=>{
+  const k=key(x),before=snap.get(k),after=JSON.stringify(x);
+  if(before===undefined){if(!byKey.has(k))order.push(k);byKey.set(k,x);return;}
+  if(before!==after)byKey.set(k,x);
+ });
+ const localKeys=new Set((localArr||[]).map(key));
+ (snapArr||[]).forEach(x=>{const k=key(x);if(!localKeys.has(k)&&byKey.has(k))byKey.delete(k);});
+ const out=[],seen=new Set();
+ order.forEach(k=>{if(byKey.has(k)&&!seen.has(k)){seen.add(k);out.push(byKey.get(k));}});
+ byKey.forEach((v,k)=>{if(!seen.has(k))out.push(v);});
+ return out;
+}
+async function __mkServerSectionsV14(){
+ const out={};
+ const sh=await sb.from('office_shared_state').select('data,updated_at').limit(1);
+ if(sh.error)throw sh.error;
+ if(sh.data&&sh.data[0]){out.shared=sh.data[0].data||{};out.sharedVersion=sh.data[0].updated_at;}
+ const em=await sb.from('employee_shared_state').select('data,updated_at').limit(1);
+ if(!em.error&&em.data&&em.data[0]){out.employee=em.data[0].data||{};out.employeeVersion=em.data[0].updated_at;}
+ return out;
+}
+async function __mkMergeOnConflictV14(shared,employee){
+ // Permissions: only the sections this caller was already allowed to write are merged, and a
+ // session that cannot manage the office never merges shared sections.
+ if(shared&&Object.keys(shared).length&&!canManageOffice())throw new Error('دمج التعارض غير متاح لهذا الحساب.');
+ const server=await __mkServerSectionsV14();
+ const keys=__mkSectionKeysV14();
+ const snapShared=(__mkServerSnapshot||{}).shared||{};
+ const snapEmployee=(__mkServerSnapshot||{}).employee||{};
+ const mergedShared={},mergedEmployee={};
+ if(shared)for(const sec in shared){
+  const keyFn=keys[sec];
+  if(!keyFn){mergedShared[sec]=(server.shared&&server.shared[sec]!==undefined)?server.shared[sec]:shared[sec];continue;}
+  let snapArr=null;try{snapArr=snapShared[sec]?JSON.parse(snapShared[sec]):null;}catch(_){snapArr=null;}
+  mergedShared[sec]=__mkMergeArrayV14((server.shared||{})[sec]||[],shared[sec]||[],snapArr,keyFn);
+ }
+ if(employee)for(const sec in employee){
+  const keyFn=keys[sec];
+  if(!keyFn){mergedEmployee[sec]=(server.employee&&server.employee[sec]!==undefined)?server.employee[sec]:employee[sec];continue;}
+  let snapArr=null;try{snapArr=snapEmployee[sec]?JSON.parse(snapEmployee[sec]):null;}catch(_){snapArr=null;}
+  mergedEmployee[sec]=__mkMergeArrayV14((server.employee||{})[sec]||[],employee[sec]||[],snapArr,keyFn);
+ }
+ if(server.sharedVersion)cloudStateVersions.office_shared_state=server.sharedVersion;
+ if(server.employeeVersion)cloudStateVersions.employee_shared_state=server.employeeVersion;
+ return {shared:mergedShared,employee:mergedEmployee};
+}
+async function __mkCallAtomicStateSaveNow(opts={}){
+ let shared=opts.shared===undefined?null:opts.shared;
+ let employee=opts.employee===undefined?null:opts.employee;
+ const financial=opts.financial===undefined?null:opts.financial;
+ let lastError=null;
+ for(let attempt=0;attempt<2;attempt++){
+  try{
+   const out=await __mkSaveOnceV14({shared,employee,financial});
+   __mkUnsavedLocalChangesV14=false;
+   return out;
+  }catch(err){
+   lastError=err;
+   const msg=String((err&&(err.message||err.details))||err||'');
+   if(!/MAKTABY_CONFLICT|40001|revision conflict|تعارض/i.test(msg))throw err;
+   if(attempt===1)break;
+   try{
+    const merged=await __mkMergeOnConflictV14(shared,employee);
+    shared=merged.shared;employee=merged.employee;
+    setCloudStatus('جهاز آخر حفظ قبلك — بندمج تعديلك ونحاول تاني');
+   }catch(mergeErr){console.warn('[MAKTABY merge on conflict]',mergeErr);throw err;}
+  }
+ }
+ __mkUnsavedLocalChangesV14=true;
+ const e=new Error('جهاز آخر حفظ في نفس الوقت، وحاولنا دمج تعديلك مرتين ولم ينجح. تعديلك محفوظ على جهازك ولم يُفقد: اضغط «مزامنة الآن» بعد لحظة، أو أعد تحميل الصفحة قبل أي تعديل جديد.');
+ e.cause=lastError;
+ throw e;
+}
 function stateConflictError(){return new Error('تعارض في تحديث البيانات: جهاز آخر حفظ تغييرات أحدث. لم نستبدل بياناته. أعد تحميل البيانات ثم أعد تنفيذ تعديلك.');}
 function __mkTrimState(v){
  if(Array.isArray(v))return v.map(__mkTrimState);
@@ -290,7 +392,7 @@ function callAtomicStateSave(args){
  __mkSaveQueueTail=next.then(()=>undefined,()=>undefined);
  return next;
 }
-async function __mkCallAtomicStateSaveNow({shared=null,employee=null,financial=null}={}){
+async function __mkSaveOnceV14({shared=null,employee=null,financial=null}={}){
  if(financial!==null&&!isAdmin())throw new Error('حفظ السجل المالي متاح للمدير فقط.');
  if(__mkIsPreviewHost()){__mkPreviewBlockedNotice();throw new Error('PREVIEW_READONLY: انت على نسخة معاينة — الحفظ متوقف لحماية بيانات المكتب.');}
  if(financial===null&&shared!==null&&employee!==null){
@@ -443,7 +545,7 @@ async function loadCloudState(){
  // inline (not inside #modal). Gate both the start and completion of every fetch.
  const modalIsOpen=()=>!!document.querySelector('#modal.show');
  const sessionEditorIsActive=()=>{const el=document.activeElement;return !!(page==='cases'&&el&&el.matches&&el.matches('#app .session-view input, #app .session-view textarea, #app .session-view select'));};
- const editingIsActive=()=>modalIsOpen()||sessionEditorIsActive()||!!window.__maktabySessionWriteInProgress;
+ const editingIsActive=()=>modalIsOpen()||sessionEditorIsActive()||!!window.__maktabySessionWriteInProgress||__mkUnsavedLocalChangesV14;
  if(editingIsActive()){window.__maktabyCloudRefreshPending=true;return;}
  const stateTable=currentUser.role==='employee'?'employee_shared_state':'office_shared_state';
  const stateRequest=sb.from(stateTable).select('data,updated_at').eq('id','main').maybeSingle();
