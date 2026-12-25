@@ -291,8 +291,9 @@
   return a===nk(u.name);
  }
  const unassigned=t=>{const a=nk(t.assignee);return !a||a==='الاداري'};
- function row(t){return `<tr><td>${X(String(t.date||'—').slice(0,10))}</td><td><b>${X(t.task||'—')}</b></td><td>${X((Array.isArray(t.clients)&&t.clients.length?t.clients.join('، '):t.client)||'—')}</td><td>${X(t.court||'—')}</td><td>${X(t.status||'—')}</td></tr>`}
- const TH='<thead><tr><th>الاستحقاق</th><th>المهمة</th><th>الموكل</th><th>المحكمة</th><th>الحالة</th></tr></thead>';
+ function act(t){try{if(!(db.tasks||[]).includes(t)&&t.source==='الإعلانات'&&Number.isInteger(t.annIndex)&&(db.announcements||[])[t.annIndex]){return mgr()?`<button class="btn goldbtn" onclick="markAnnouncementReceived(${t.annIndex})">تأكيد الاستلام</button>`:(typeof isLimitedStaff==='function'&&isLimitedStaff()?`<button class="btn goldbtn" onclick="requestAnnouncementReceived(${t.annIndex})">طلب اعتماد الاستلام</button>`:'—');}const i=(db.tasks||[]).indexOf(t);if(i>=0){return mgr()?`<button class="btn goldbtn" onclick="completeAdminTaskV745(${i})">تم الانتهاء</button>`:(typeof isLimitedStaff==='function'&&isLimitedStaff()?`<button class="btn goldbtn" onclick="requestTaskCompletionV104(${i})">طلب إنهاء</button>`:'—');}return '—';}catch(e){return '—'}}
+function row(t){return `<tr><td>${X(String(t.date||'—').slice(0,10))}</td><td><b>${X(t.task||'—')}</b></td><td>${X((Array.isArray(t.clients)&&t.clients.length?t.clients.join('، '):t.client)||'—')}</td><td>${X(t.court||'—')}</td><td>${X(t.status||'—')}</td><td>${act(t)}</td></tr>`}
+ const TH='<thead><tr><th>الاستحقاق</th><th>المهمة</th><th>الموكل</th><th>المحكمة</th><th>الحالة</th><th>الإجراء</th></tr></thead>';
  function panel(){
   let all=[];try{all=tasks()}catch(e){all=(db.tasks||[])}
   const mine=all.filter(t=>!done(t.status)&&isMine(t));
