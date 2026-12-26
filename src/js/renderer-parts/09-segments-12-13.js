@@ -17,19 +17,20 @@
     if(api&&typeof api.refresh==='function'){
       try{window.page='approvals';page='approvals';}catch(_){}
       if(app)app.innerHTML='<section class="panel"><h3>مركز الاعتمادات</h3><div class="empty">جارٍ تحميل الطلبات مباشرة من قاعدة البيانات...</div></section>';
-      Promise.resolve(api.refresh()).catch(err=>{
+      Promise.resolve(api.refresh()).then(()=>{window.maktabyScrollToContent();}).catch(err=>{
         if(app)app.innerHTML='<section class="panel"><h3>تعذر تحميل طلبات الاعتماد</h3><div class="notice">'+esc(String(err&&err.message||err))+'</div><button class="btn goldbtn" id="mkRetryApprovalsBtn" type="button">إعادة المحاولة</button></section>';
         const r=document.getElementById('mkRetryApprovalsBtn');if(r)r.onclick=()=>window.maktabyOpenApprovalsCenter();
       });
       return true;
     }
-    try{page='approvals';window.page='approvals';if(typeof render==='function'){render();return true;}}catch(_){}
+    try{page='approvals';window.page='approvals';if(typeof render==='function'){render();window.maktabyScrollToContent();return true;}}catch(_){}
     const nav=document.querySelector('#nav [data-page="approvals"]');
     if(nav&&nav.isConnected){nav.click();return true;}
     if(app)app.innerHTML='<section class="panel"><h3>طلبات الاعتماد</h3><div class="notice">تعذر فتح الصفحة على النسخة الحالية — اعمل تحديث للصفحة وحاول تاني.</div></section>';
     return true;
   }catch(e){console.warn('[MAKTABY open approvals]',e);return false;}
  }
+ window.maktabyScrollToContent=function(){try{const a=document.getElementById('app');if(!a)return;const r=a.getBoundingClientRect();if(r.top>40||r.bottom<120){a.scrollIntoView({behavior:'smooth',block:'start'});}}catch(_){}};
  window.maktabyOpenApprovalsCenter=openApprovalsCenter;
  function routeApprovalsHash(){
   try{
@@ -73,4 +74,3 @@
 /* Employee achievements/reporting is isolated in maktaby-achievements.js. */
 
 /* ===== Legacy UI segment 14 (preserved order) ===== */
-
