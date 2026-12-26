@@ -36,6 +36,11 @@
    Delete this file and its one script tag in index.html to remove the button. */
 (function(){
   if(window.__mkTasksBoardLinkV1)return;
+   It opens the existing employee task board overlay (window.mkBoardOpen from maktaby-office-extras.js).
+   No calculation is touched: the board keeps reading db.tasks / db.taskArchive itself.
+   Delete this file and its one script tag in index.html to remove the button. */
+(function(){
+  if(window.__mkTasksBoardLinkV1)return;
   window.__mkTasksBoardLinkV1=true;
   var ID='mkTasksBoardBtn';
   function allowed(){
@@ -153,3 +158,5 @@
   try{new MutationObserver(function(){clearTimeout(window.__mkTickAllT);window.__mkTickAllT=setTimeout(decorate,250);}).observe(document.body,{childList:true,subtree:true});}catch(e){}
   setInterval(decorate,3000);
 })();
+
+/* rebuild trigger: 2349 */
