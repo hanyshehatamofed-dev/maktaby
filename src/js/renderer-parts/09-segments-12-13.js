@@ -7,8 +7,52 @@
  function pendingApprovals(){const a=Array.isArray(getDb().approvalRequests)?getDb().approvalRequests:[];return a.filter(x=>!['approved','مقبول','تم الاعتماد','rejected','مرفوض','تم الرفض','cancelled','ملغي'].includes(String(x.status||x.state||'').toLowerCase())).length;}
  function ensureBar(){if(!getUser()||!isManager())return;let b=$('#v91SmartBar');if(!b){b=document.createElement('div');b.id='v91SmartBar';const top=$('.top');if(top)top.insertAdjacentElement('afterend',b);}
  const n=pendingApprovals();b.innerHTML=`<strong>تنبيهات المكتب</strong><span class="v91-count">${n} طلب اعتماد معلق</span><span>آخر تحديث: ${new Date().toLocaleTimeString('ar-EG',{hour:'2-digit',minute:'2-digit'})}</span><button type="button" id="v91OpenApprovals">عرض الطلبات</button>`;
- const btn=$('#v91OpenApprovals');if(btn)btn.onclick=()=>{const nav=$('#nav [data-page="approvals"]');if(nav)nav.click();};
+ const btn=$('#v91OpenApprovals');if(btn)btn.onclick=()=>{try{if(location.hash!=='#approvals')location.hash='approvals';}catch(_){} if(!window.maktabyOpenApprovalsCenter())alert('تعذر فتح طلبات الاعتماد — اعمل تحديث للصفحة وحاول تاني.');};
  }
+ function openApprovalsCenter(){
+  try{
+    if(!getUser())return false;
+    const app=document.getElementById('app');
+    const api=window.MAKTABY_APPROVALS_V931;
+    if(api&&typeof api.refresh==='function'){
+      try{window.page='approvals';page='approvals';}catch(_){}
+      if(app)app.innerHTML='<section class="panel"><h3>مركز الاعتمادات</h3><div class="empty">جارٍ تحميل الطلبات مباشرة من قاعدة البيانات...</div></section>';
+      Promise.resolve(api.refresh()).then(()=>{window.maktabyQuietApprovalOverlays();window.maktabyScrollToContent();}).catch(err=>{
+        if(app)app.innerHTML='<section class="panel"><h3>تعذر تحميل طلبات الاعتماد</h3><div class="notice">'+esc(String(err&&err.message||err))+'</div><button class="btn goldbtn" id="mkRetryApprovalsBtn" type="button">إعادة المحاولة</button></section>';
+        const r=document.getElementById('mkRetryApprovalsBtn');if(r)r.onclick=()=>window.maktabyOpenApprovalsCenter();
+      });
+      return true;
+    }
+    try{page='approvals';window.page='approvals';if(typeof render==='function'){render();window.maktabyQuietApprovalOverlays();window.maktabyScrollToContent();return true;}}catch(_){}
+    const nav=document.querySelector('#nav [data-page="approvals"]');
+    if(nav&&nav.isConnected){nav.click();return true;}
+    if(app)app.innerHTML='<section class="panel"><h3>طلبات الاعتماد</h3><div class="notice">تعذر فتح الصفحة على النسخة الحالية — اعمل تحديث للصفحة وحاول تاني.</div></section>';
+    return true;
+  }catch(e){console.warn('[MAKTABY open approvals]',e);return false;}
+ }
+ window.maktabyQuietApprovalOverlays=function(){try{
+  const ids=['mkOverdueBar','mkFloatingNotifPanel'];
+  ids.forEach(id=>{const el=document.getElementById(id);if(!el||el.style.display==='none')return;
+    el.dataset.mkPrevDisplay=el.style.display||'';el.style.display='none';
+    const app=document.getElementById('app');
+    if(app&&window.MutationObserver){const mo=new MutationObserver(()=>{try{if(!/طلبات الاعتماد/.test(String(app.innerText||'').slice(0,120))){el.style.display=el.dataset.mkPrevDisplay||'';mo.disconnect();}}catch(_){}});mo.observe(app,{childList:true});}
+  });
+ }catch(_){}};
+ window.maktabyScrollToContent=function(){try{const a=document.getElementById('app');if(!a)return;const r=a.getBoundingClientRect();if(r.top>40||r.bottom<120){a.scrollIntoView({behavior:'smooth',block:'start'});}}catch(_){}};
+ window.maktabyOpenApprovalsCenter=openApprovalsCenter;
+ function routeApprovalsHash(){
+  try{
+    if(String(location.hash||'')!=='#approvals')return;
+    if(!getUser())return;
+    const now=Date.now();
+    if(window.__mkApprovalsRoutedAt&&now-window.__mkApprovalsRoutedAt<600)return;
+    window.__mkApprovalsRoutedAt=now;
+    openApprovalsCenter();
+  }catch(e){}
+ }
+ window.addEventListener('hashchange',routeApprovalsHash);
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>{routeApprovalsHash();setTimeout(routeApprovalsHash,1200);setTimeout(routeApprovalsHash,3000);},{once:true});
+ else {routeApprovalsHash();setTimeout(routeApprovalsHash,1200);setTimeout(routeApprovalsHash,3000);}
  function showTodayTasks(){if(!getUser())return;const __pd=new Date().toISOString().slice(0,10);let __seen='';try{__seen=localStorage.getItem('mk_v91_task_popup_day')||'';}catch(_){}if(lastTaskPopupDay===__pd||__seen===__pd)return;lastTaskPopupDay=__pd;try{localStorage.setItem('mk_v91_task_popup_day',__pd);}catch(_){}const day=typeof window.today==='function'?today():new Date().toISOString().slice(0,10);const tasks=(getDb().tasks||[]).filter(t=>String(t.date||t.dueDate||'').slice(0,10)===day&&!['تم التنفيذ','منفذ','completed','done'].includes(String(t.status||'').toLowerCase()));const cases=(getDb().cases||[]).filter(c=>String(c.date||'').slice(0,10)===day&&!c.archived);if(!tasks.length&&!cases.length)return;
  const box=document.createElement('div');box.id='v91TodayTasks';box.innerHTML=`<div class="v91-dialog" dir="rtl"><h3>ملخص مهام اليوم</h3><p>لديك ${tasks.length} مهمة و${cases.length} جلسة بتاريخ اليوم.</p>${tasks.map(t=>`<div class="v91-task"><b>${esc(t.task||t.title||'مهمة')}</b><br>${esc(t.client||'')} ${esc(t.court||'')} — ${esc(t.status||'مفتوحة')}</div>`).join('')}${cases.map(c=>`<div class="v91-task"><b>جلسة: ${esc(c.client||'—')}</b><br>دعوى ${esc(c.number||'—')} — ${esc(c.court||'—')}</div>`).join('')}<div style="display:flex;gap:8px;margin-top:14px"><button class="btn goldbtn" id="v91GoCases">فتح الجلسات</button><button class="btn light" id="v91CloseTasks">إغلاق</button></div></div>`;document.body.appendChild(box);$('#v91CloseTasks').onclick=()=>box.remove();$('#v91GoCases').onclick=()=>{box.remove();const n=$('#nav [data-page="cases"]');if(n)n.click();};box.addEventListener('click',e=>{if(e.target===box)box.remove();});
  }
@@ -38,4 +82,3 @@
 /* Employee achievements/reporting is isolated in maktaby-achievements.js. */
 
 /* ===== Legacy UI segment 14 (preserved order) ===== */
-
