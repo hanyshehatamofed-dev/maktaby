@@ -20,6 +20,27 @@
       b.innerHTML='<span aria-hidden="true">▤</span> متابعة المهام';
       b.addEventListener('click',function(ev){
         try{ev.preventDefault();ev.stopPropagation();if(typeof window.mkBoardOpen==='function')window.mkBoardOpen();}catch(e){console.warn('MAKTABY board open',e);}
+   It opens the existing employee task board overlay (window.mkBoardOpen from maktaby-office-extras.js).
+   No calculation is touched: the board keeps reading db.tasks / db.taskArchive itself.
+   Delete this file and its one script tag in index.html to remove the button. */
+(function(){
+  if(window.__mkTasksBoardLinkV1)return;
+  window.__mkTasksBoardLinkV1=true;
+  var ID='mkTasksBoardBtn';
+  function allowed(){
+    try{return typeof window.mkBoardOpen==='function'&&!!document.querySelector('#nav [data-mk="taskboard"]');}catch(e){return false;}
+  }
+  function inject(){
+    try{
+      if(typeof page==='undefined'||page!=='tasks')return;
+      var host=document.querySelector('#app .task-hero-actions');
+      if(!host||document.getElementById(ID)||!allowed())return;
+      var b=document.createElement('button');
+      b.type='button';b.id=ID;b.className='btn light';
+      b.setAttribute('aria-label','فتح متابعة مهام الموظفين');
+      b.innerHTML='<span aria-hidden="true">▤</span> متابعة المهام';
+      b.addEventListener('click',function(ev){
+        try{ev.preventDefault();ev.stopPropagation();if(typeof window.mkBoardOpen==='function')window.mkBoardOpen();}catch(e){console.warn('MAKTABY board open',e);}
       });
       host.appendChild(b);
     }catch(e){}
@@ -104,11 +125,12 @@
           if(!act)continue;
           var cell=c[c.length-1];
           if(!cell)continue;
-          cell.style.whiteSpace='nowrap';
+          cell.style.whiteSpace='nowrap';cell.style.paddingInlineStart='2px';cell.style.paddingInlineEnd='2px';
           if(cell.querySelector('[data-mkTickBtn]'))continue;
           var b=document.createElement('button');
           b.type='button';b.className='btn goldbtn';b.textContent='✔ تم';
-          b.setAttribute('data-mkTickBtn','1');b.style.marginInlineStart='6px';
+          b.setAttribute('data-mkTickBtn','1');
+          b.style.marginInlineStart='4px';b.style.padding='2px 7px';b.style.fontSize='12px';b.style.lineHeight='1.4';b.style.whiteSpace='nowrap';
           b.onclick=act;
           cell.appendChild(b);
         }
