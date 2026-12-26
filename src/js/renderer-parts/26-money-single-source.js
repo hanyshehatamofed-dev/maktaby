@@ -63,10 +63,15 @@
       if (pay) { pay.amount = amount; pay.date = N(obj.date) || pay.date; pay.notes = N(obj.title) || pay.notes || ''; return { agreementId: pay.agreementId, paymentId: pay.id }; }
     }
     const list = activeAgreements().filter(a => ownsAgreement(a, client));
-    let agreement;
-    if (list.length === 1) agreement = list[0];
-    else if (list.length === 0) agreement = newAgreement(client, obj.title);
-    else { const pick = chooseAgreement(list, client.name); if (pick.cancelled) return { cancelled: true }; agreement = pick.agreement; }
+    const choice = obj && obj.__mkAgreementChoice ? obj.__mkAgreementChoice : null;
+    let agreement = null;
+    if (choice && choice.mode === 'existing' && choice.agreementId) agreement = list.find(a => String(a.id) === String(choice.agreementId)) || null;
+    else if (choice && choice.mode === 'new') agreement = newAgreement(client, obj.title);
+    if (!agreement) {
+      if (list.length === 1) agreement = list[0];
+      else if (list.length === 0) agreement = newAgreement(client, obj.title);
+      else { const pick = chooseAgreement(list, client.name); if (pick.cancelled) return { cancelled: true }; agreement = pick.agreement; }
+    }
     const pay = { id: uid('pay10-'), agreementId: agreement.id, client: client.name, amount, date: N(obj.date) || (typeof today === 'function' ? today() : nowIso().slice(0, 10)), method: 'وارد — ' + N(obj.category || 'أتعاب'), notes: N(obj.title) || '', receivedBy: who(), createdAt: nowIso(), transactionId: N(obj.id) || '' };
     pays().push(pay);
     return { agreementId: agreement.id, paymentId: pay.id };
