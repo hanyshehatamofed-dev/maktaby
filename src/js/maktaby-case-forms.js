@@ -217,9 +217,42 @@
       next[k] = cur[k];
       if (patch[k] != null && str(patch[k]) !== cur[k]) { next[k] = str(patch[k]); changed = true; }
     });
-    if (!changed) return;
+    if (!changed) return false;
     c.mkForms = next;
     try { if (typeof save === 'function') { var r = save(); if (r && r.catch) r.catch(function () {}); } } catch (e) {}
+    return true;
+  }
+
+  /* الحفظ في سجل القضية لا يحدث إلا بزر «حفظ» داخل النموذج. */
+  function defaultsFor(kind, f) {
+    if (kind === 're') return { officeChoice: f.officeChoice, lawyers: f.lawyers };
+    if (kind === 'shath') return { officeChoice: f.officeChoice, lawyers: f.lawyers, bailiffName: f.bailiffName, bailiffOffice: f.bailiffOffice, officeAddress: f.officeAddress, footerAddress: f.footerAddress };
+    return { prosecution: f.prosecution, station: f.station };
+  }
+
+  function persistCase(kind, index, f) {
+    var changed = false;
+    if (kind === 're') {
+      changed = persistExtra(index, {
+        clientAddress: f.clientAddress,
+        oppAddress: f.oppAddress,
+        mobiles: f.mobiles,
+        courtPremises: f.courtPremises
+      }) === true;
+    } else if (kind === 'shath') {
+      changed = persistExtra(index, {
+        clientAddress: f.clientAddress,
+        clientNationalId: f.clientNationalId,
+        oppAddress: f.oppAddress,
+        oppNationalIds: f.oppNationalIds,
+        circuitNo: f.circuitNo,
+        courtPremises: f.courtPremises
+      }) === true;
+    } else {
+      changed = persistExtra(index, { oppAddress: f.oppAddress }) === true;
+    }
+    writeDefaults(defaultsFor(kind, f));
+    return changed;
   }
 
   /* ---------- نص «إعادة إعلان» ---------- */
@@ -721,10 +754,11 @@
       '<div class="mkcf-grid">' + fieldsHtml(kind, f) + '</div>' +
       '<div class="mkcf-text"><div class="mkcf-text-head"><b>نص المستند (قابل للتعديل قبل الطباعة)</b><button type="button" class="mkcf-regen" data-mkcf-regen="1">↻ توليد النص من البيانات</button></div>' +
       '<textarea id="mkcfBody" rows="16" spellcheck="true"></textarea></div>' +
-      '<div class="mkcf-note">التواريخ تُكتب وتُطبع بصيغة يوم/شهر/سنة. الحقول غير المسجلة تظهر في المستند كأقواس منقّطة، وخانات المحضر تبقى فارغة دائمًا. العنوان ورقم الموبايل ومقر المحكمة تُحفظ مع القضية بعد التوليد، والترويسة تُحفظ على هذا الجهاز.</div>' +
+      '<div class="mkcf-note">التواريخ تُكتب وتُطبع بصيغة يوم/شهر/سنة. الحقول غير المسجلة تظهر في المستند كأقواس منقّطة، وخانات المحضر تبقى فارغة دائمًا. الطباعة والتصدير لا يغيّران بيانات القضية: لو عايز تحفظ العنوان ورقم الموبايل ومقر المحكمة مع القضية اضغط «حفظ البيانات مع القضية»، والترويسة تُحفظ على هذا الجهاز.</div>' +
       '<div class="mkcf-foot">' +
       '<button type="button" class="mkcf-primary" data-mkcf-print="1">طباعة / PDF</button>' +
       '<button type="button" class="mkcf-second" data-mkcf-word="1">تصدير Word</button>' +
+      '<button type="button" class="mkcf-save" data-mkcf-save="1">حفظ البيانات مع القضية</button>' +
       '<button type="button" class="mkcf-plain" data-mkcf-close="1">إلغاء</button>' +
       '</div></div>';
   }
@@ -755,6 +789,8 @@
       '#' + OVERLAY_ID + ' .mkcf-primary{background:#123b63;color:#fff}' +
       '#' + OVERLAY_ID + ' .mkcf-second{background:#fff;border-color:#c9a15a;color:#8a6a2a}' +
       '#' + OVERLAY_ID + ' .mkcf-plain{background:#fff;border-color:#d8e1eb;color:#3c5169}' +
+      '#' + OVERLAY_ID + ' .mkcf-save{background:#e8f4ec;border-color:#2f7d55;color:#1f6b45}' +
+      '#' + OVERLAY_ID + ' .mkcf-note.ok{color:#1f6b45;font-weight:700}' +
       '@media(max-width:640px){#' + OVERLAY_ID + ' .mkcf-grid{grid-template-columns:1fr}}' +
       '</style>';
   }
@@ -778,6 +814,15 @@
     if (kind === 're') return reAnnounceLines(c, f);
     if (kind === 'shath') return strikeOffLines(c, f);
     return taharriLines(c, f);
+  }
+
+  function noteResult(changed) {
+    var note = document.querySelector('#' + OVERLAY_ID + ' .mkcf-note');
+    if (!note) return;
+    note.textContent = changed
+      ? 'تم حفظ بيانات النموذج مع القضية.'
+      : 'لا يوجد تغيير جديد — البيانات المحفوظة مع القضية مطابقة لما في النموذج.';
+    note.className = 'mkcf-note ok';
   }
 
   function refreshDateHints() {
@@ -899,6 +944,14 @@
     overlay.addEventListener('click', function (e) {
       if (e.target === overlay || e.target.closest('[data-mkcf-close]')) { close(); return; }
       if (e.target.closest('[data-mkcf-regen]')) { collect(); refreshBody(true); return; }
+      if (e.target.closest('[data-mkcf-save]')) {
+        collect();
+        var target = caseAt(state.index);
+        if (!target) { alert('تعذر قراءة بيانات القضية.'); return; }
+        var changed = persistCase(state.kind, state.index, state.fields);
+        noteResult(changed);
+        return;
+      }
       var printing = e.target.closest('[data-mkcf-print]');
       var wording = e.target.closest('[data-mkcf-word]');
       if (!printing && !wording) return;
@@ -919,28 +972,8 @@
         });
       }
       else downloadWord(html, (state.kind === 're' ? 'إعادة إعلان - ' : 'تحرى - ') + (str(state.fields.number) || 'بدون رقم') + '.doc');
-      if (state.kind === 're') {
-        persistExtra(state.index, {
-          clientAddress: state.fields.clientAddress,
-          oppAddress: state.fields.oppAddress,
-          mobiles: state.fields.mobiles,
-          courtPremises: state.fields.courtPremises
-        });
-        writeDefaults({ officeChoice: state.fields.officeChoice, lawyers: state.fields.lawyers });
-      } else if (state.kind === 'shath') {
-        persistExtra(state.index, {
-          clientAddress: state.fields.clientAddress,
-          clientNationalId: state.fields.clientNationalId,
-          oppAddress: state.fields.oppAddress,
-          oppNationalIds: state.fields.oppNationalIds,
-          circuitNo: state.fields.circuitNo,
-          courtPremises: state.fields.courtPremises
-        });
-        writeDefaults({ officeChoice: state.fields.officeChoice, lawyers: state.fields.lawyers, bailiffName: state.fields.bailiffName, bailiffOffice: state.fields.bailiffOffice, officeAddress: state.fields.officeAddress, footerAddress: state.fields.footerAddress });
-      } else {
-        persistExtra(state.index, { oppAddress: state.fields.oppAddress });
-        writeDefaults({ prosecution: state.fields.prosecution, station: state.fields.station });
-      }
+      // الطباعة/التصدير لا يكتبان في سجل القضية — الحفظ بزر «حفظ البيانات مع القضية» فقط.
+      writeDefaults(defaultsFor(state.kind, state.fields));
     });
     var first = overlay.querySelector('[data-mkf="client"], [data-mkf="prosecution"]');
     if (first) { try { first.focus(); } catch (e) {} }
