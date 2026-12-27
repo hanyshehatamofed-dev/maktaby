@@ -1,6 +1,7 @@
 /* MAKTABY PRO 13 — نماذج مستخرجة من الجلسة داخل شاشة القضايا:
    ١) «توليد إعادة إعلان»: إعلان بصحيفة دعوى لإعادة الإعلان (كل القضايا).
    ٢) «توليد تحرى»: طلب تحرى عن دخل المدعى عليه من نيابة شئون الأسرة (دعاوى الأسرة فقط).
+   ٣) «توليد تجديد من الشطب»: إعلان بتجديد الدعوى من الشطب (مدني/استئناف/أسرة/عمال، وليس الجنح).
 
    يقرأ بيانات القضية والجلسة الموجودة أصلًا في البرنامج، والحقول غير المسجلة تظهر
    في المستند كأقواس منقّطة وليست فراغًا. خانات المحضر (اليوم/التاريخ/اسم المحضر/جهة
@@ -170,7 +171,9 @@
       officeChoice: str(d.officeChoice) || OFFICE_CHOICE_DEFAULT,
       lawyers: str(d.lawyers),
       prosecution: str(d.prosecution),
-      station: str(d.station)
+      station: str(d.station),
+      bailiffName: str(d.bailiffName),
+      bailiffOffice: str(d.bailiffOffice)
     };
   }
   function writeDefaults(patch) {
@@ -189,7 +192,10 @@
       clientAddress: str(x.clientAddress),
       oppAddress: str(x.oppAddress),
       mobiles: str(x.mobiles),
-      courtPremises: str(x.courtPremises)
+      courtPremises: str(x.courtPremises),
+      circuitNo: str(x.circuitNo),
+      clientNationalId: str(x.clientNationalId),
+      oppNationalIds: str(x.oppNationalIds)
     };
   }
   function persistExtra(index, patch) {
@@ -270,6 +276,73 @@
     return out;
   }
 
+  /* ---------- تمييز الدعاوى التي يصح فيها التجديد من الشطب ---------- */
+
+  // التجديد من الشطب: مدني / استئناف / أسرة / عمال. الجنح (وما يلتبس بها) مستثناة.
+  var STRIKE_TYPES = ['مدني', 'استئناف', 'أسرة', 'عمال'];
+  var CRIMINAL_MARKERS = ['جنح', 'جناي', 'جنحة', 'مخالفات'];
+  function isStrikeOffCase(c) {
+    if (!c) return false;
+    var probes = [c.caseType, c.court, c.subject, c.circuit];
+    var hay = '';
+    for (var i = 0; i < probes.length; i++) hay += ' | ' + norm(probes[i]);
+    for (var k = 0; k < CRIMINAL_MARKERS.length; k++) {
+      if (hay.indexOf(norm(CRIMINAL_MARKERS[k])) !== -1) return false;
+    }
+    for (var j = 0; j < STRIKE_TYPES.length; j++) {
+      if (hay.indexOf(norm(STRIKE_TYPES[j])) !== -1) return true;
+    }
+    return false;
+  }
+
+  // صيغة الموكل: «الطالب» أو «الطالبة» — يختارها المستخدم وقت التوليد.
+  function formOf(f) { return str(f && f.clientForm) === 'الطالبة' ? 'الطالبة' : 'الطالب'; }
+  function isFem(f) { return formOf(f) === 'الطالبة'; }
+
+  /* ---------- نص «تجديد من الشطب» ---------- */
+
+  function strikeOffLines(c, f) {
+    var out = [];
+    var form = formOf(f);
+    var fem = isFem(f);
+    var ops = listLines(f.opponents);
+    if (!ops.length) ops = [''];
+    var ids = listLines(f.oppNationalIds);
+    var announce = str(f.announceDate);
+    out.push({ r: 't', s: 'إنه فى يوم ' + (announce ? datePhrase(announce) : DOTS + ' الموافق ..../..../....') });
+    out.push({ r: 't', s: 'بناءً على طلب السيد/ ' + v(f.client) + ' — رقم قومى / ' + v(f.clientNationalId) });
+    var officeChoice = str(f.officeChoice);
+    out.push({ r: 't', s: 'المقيم/بـ ' + v(f.clientAddress) + ' ومحل' + (fem ? 'ها' : 'ه') + ' المختار ' + (officeChoice || DOTS) + (officeChoice.indexOf('المحامي') !== -1 ? '' : ' المحامي') });
+    out.push({ r: 't', s: 'أنا ' + v(f.bailiffName) + ' محضر ' + v(f.bailiffOffice) + ' الجزئية قد انتقلت فى التاريخ المذكور أعلاه وأعلنت:' });
+    ops.forEach(function (o, i) {
+      var id = ids[i] || (ids.length === 1 ? ids[0] : '');
+      out.push({ r: 't', s: 'السيد/ ' + v(o) + ' — رقم قومى / ' + v(id) });
+    });
+    out.push({ r: 't', s: 'المقيم بــ ' + v(f.oppAddress) });
+    out.push({ r: 't', s: 'مخاطبًا مع/ ' + DOT_LINE });
+    out.push({ r: 'c', s: 'وأعلنته بالآتى:' });
+    out.push({
+      r: 't',
+      s: 'أقام' + (fem ? 'ت' : '') + ' ' + form + ' الدعوى رقم ' + v(f.number) + ' لسنة ' + v(f.year) +
+        ' — ' + (str(f.court) || DOTS) + (str(f.caseType) && norm(f.court).indexOf(norm(f.caseType)) === -1 ? ' ' + str(f.caseType) : '') +
+        ' وتحدد لنظرها يوم ' + (str(f.strikeDate) ? (weekdayAr(toISO(f.strikeDate)) || DOTS) : DOTS) +
+        ' جلسة ' + (str(f.strikeDate) ? dmy(f.strikeDate) : DOTS)
+    });
+    out.push({ r: 't', s: 'ولظروف قهرية لم تتمكن ' + form + ' أو وكيل' + (fem ? 'ها' : 'ه') + ' من الحضور فقررت هيئة المحكمة شطب الدعوى' });
+    out.push({ r: 't', s: 'وحيث يهم ' + form + ' تجديد الدعوى من الشطب' });
+    out.push({ r: 'c', s: 'بناءً عليه' });
+    out.push({
+      r: 't',
+      s: 'أنا المحضر سالف الذكر قد انتقلت فى التاريخ المذكور أعلاه إلى حيث محل إقامة المستأنف ضده وسلمته صورة من أصل هذا الإعلان وكلفته بالحضور أمام محكمة ' +
+        (str(f.court) || DOTS) + ' أمام الدائرة ( ' + v(f.circuitNo) + ' ) الكائنة بـ ' + v(f.courtPremises) +
+        ' وذلك بجلستها العلنية التى ستنعقد فى تمام الساعة التاسعة وما بعدها من صباح يوم ' +
+        (str(f.newDate) ? datePhrase(f.newDate) : '........ الموافق ..../..../....') +
+        ' وذلك لسماعها الحكم بالطلبات الواردة بأصل الصحيفة'
+    });
+    out.push({ r: 't', s: 'ولأجل العلم /' });
+    return out;
+  }
+
   /* ---------- تنسيق الطباعة ---------- */
 
   var DOC_CSS = '@page{size:A4;margin:15mm 14mm}' +
@@ -341,6 +414,26 @@
     var lines = (opts && opts.lines && opts.lines.length) ? opts.lines : generated.map(function (x) { return x.s; });
     var inner = paragraphsHtml(lines, roles);
     return wrapDoc('تحرى — ' + (str(f.number) || 'بدون رقم دعوى'), inner);
+  }
+
+  function strikeOffHtml(c, f, opts) {
+    var logo = (opts && opts.logo) || '';
+    var lawyers = listLines(f.lawyers);
+    var lawyersCell = lawyers.length ? lawyers.map(escA).join('<br>') : escA(DOTS);
+    var form = formOf(f);
+    var fem = isFem(f);
+    var topic = '<span class="lbl">الموضوع</span><br>تجديد الدعوى من الشطب<br>كطلب ' + escA(form) +
+      ' وتحت مسئولي' + (fem ? 'تها' : 'ته') + '<br>وكيل ' + escA(form) + '<br>' + escA(str(f.lawyer) || 'هاني شحاته') +
+      '<br>فى الدعوى رقم ' + escA(v(f.number)) + ' لسنة ' + escA(v(f.year)) +
+      '<br>' + escA(str(f.caseType) || DOTS) + ' ' + escA(str(f.court) || DOTS);
+    var generated = strikeOffLines(c, f);
+    var roles = generated.map(function (x) { return x.r; });
+    var lines = (opts && opts.lines && opts.lines.length) ? opts.lines : generated.map(function (x) { return x.s; });
+    var inner = headHtml(logo, 'إعلان بصحيفة دعوى — تجديد الدعوى من الشطب') +
+      '<table class="hd"><tr><td class="topic">' + topic + '</td><td class="lawyers"><span class="lbl">الأساتذة</span><br>' + lawyersCell + '</td></tr></table>' +
+      paragraphsHtml(lines, roles) +
+      '<div class="foot">وكيل ' + escA(form) + ' — المحامي<b>' + escA(str(f.lawyer) || 'هاني شحاته') + '</b></div>';
+    return wrapDoc('تجديد من الشطب — ' + (str(f.number) || 'بدون رقم دعوى'), inner);
   }
 
   /* ---------- الطباعة والتصدير ---------- */
@@ -416,6 +509,31 @@
         ['lawyers', 'أسماء السادة المحامين (ترويسة)', 'area', 1]
       ];
     }
+    if (kind === 'shath') {
+      return [
+        ['client', 'الطالب (الموكل)', 'text', 1],
+        ['clientForm', 'صيغة الموكل في الإعلان', 'select', 0, ['الطالب', 'الطالبة']],
+        ['clientNationalId', 'الرقم القومي للطالب', 'text'],
+        ['clientAddress', 'عنوان الطالب', 'text', 1],
+        ['officeChoice', 'محل الطالب المختار', 'text', 1],
+        ['opponents', 'المعلن إليهم (اسم في كل سطر)', 'area', 1],
+        ['oppNationalIds', 'الأرقام القومية للمعلن إليهم (رقم في كل سطر)', 'area', 1],
+        ['oppAddress', 'عنوان المعلن إليهم', 'text', 1],
+        ['number', 'رقم الدعوى', 'text'],
+        ['year', 'سنة الدعوى', 'text'],
+        ['caseType', 'نوع الدعوى', 'text'],
+        ['court', 'المحكمة', 'text'],
+        ['circuitNo', 'رقم الدائرة', 'text'],
+        ['courtPremises', 'مقر المحكمة (الكائنة بـ)', 'text', 1],
+        ['strikeDate', 'تاريخ الجلسة التي شُطبت فيها (يوم/شهر/سنة)', 'dtext'],
+        ['announceDate', 'تاريخ الإعلان (يوم/شهر/سنة)', 'dtext'],
+        ['newDate', 'تاريخ جلسة التجديد (يوم/شهر/سنة)', 'dtext'],
+        ['bailiffName', 'اسم المحضر', 'text'],
+        ['bailiffOffice', 'المحضرية (محضر … الجزئية)', 'text'],
+        ['lawyer', 'اسم المحامي الموقّع', 'text'],
+        ['lawyers', 'أسماء السادة المحامين (ترويسة)', 'area', 1]
+      ];
+    }
     return [
       ['prosecution', 'اسم النيابة فقط (تُطبع: نيابة … لشئون الأسرة)', 'text'],
       ['station', 'اسم القسم فقط (تُطبع: مأمور قسم …)', 'text'],
@@ -438,6 +556,10 @@
       var control;
       if (type === 'area') {
         control = '<textarea rows="2" data-mkf="' + key + '" placeholder="' + escA(DOTS) + '">' + escA(val) + '</textarea>';
+      } else if (type === 'select') {
+        control = '<select data-mkf="' + key + '">' + (def[4] || []).map(function (opt) {
+          return '<option' + (str(opt) === val ? ' selected' : '') + '>' + escA(opt) + '</option>';
+        }).join('') + '</select>';
       } else if (type === 'dtext') {
         control = '<input type="text" inputmode="numeric" autocomplete="off" data-mkf="' + key + '" value="' + escA(dmy(val)) +
           '" placeholder="يوم/شهر/سنة — 14/12/2026"><small class="mkcf-hint" data-mkcf-hint="' + key + '"></small>';
@@ -574,6 +696,26 @@
       f.courtPremises = extra.courtPremises;
       f.officeChoice = d.officeChoice;
       f.lawyers = d.lawyers;
+    } else if (kind === 'shath') {
+      var clientRec = null;
+      try {
+        var cname = norm(clientsText(c));
+        clientRec = (db.clients || []).filter(function (x) { return x && norm(x.name) === cname; })[0] || null;
+      } catch (e) {}
+      f.year = yearFrom({ number: c.number, date: previousSession(c) || str(c.date) });
+      f.clientForm = 'الطالب';
+      f.clientNationalId = extra.clientNationalId || str(clientRec && clientRec.nationalId);
+      f.clientAddress = extra.clientAddress;
+      f.officeChoice = d.officeChoice;
+      f.oppNationalIds = extra.oppNationalIds;
+      f.oppAddress = extra.oppAddress;
+      f.circuitNo = extra.circuitNo || str(c.circuit);
+      f.courtPremises = extra.courtPremises;
+      f.strikeDate = previousSession(c);
+      f.announceDate = (typeof today === 'function') ? today() : '';
+      f.bailiffName = d.bailiffName;
+      f.bailiffOffice = d.bailiffOffice;
+      f.lawyers = d.lawyers;
     } else {
       f.prosecution = d.prosecution;
       f.station = d.station;
@@ -588,6 +730,7 @@
     if (!c) return;
     if (!canUse()) { alert('توليد النماذج من الجلسة متاح للمدير ومديرة المكتب فقط.'); return; }
     if (kind === 'taharri' && !isFamilyCase(c)) { alert('طلب التحرى متاح في دعاوى الأسرة فقط.'); return; }
+    if (kind === 'shath' && !isStrikeOffCase(c)) { alert('تجديد الدعوى من الشطب متاح في دعاوى: مدني، استئناف، أسرة، عمال.'); return; }
     close();
     state.kind = kind;
     state.index = Number(index);
@@ -617,9 +760,10 @@
       if (!cc) { alert('تعذر قراءة بيانات القضية.'); return; }
       var lines = bodyLines();
       var opts = { logo: logoUrl(), lines: lines };
-      var html = state.kind === 're' ? reAnnounceHtml(cc, state.fields, opts) : taharriHtml(cc, state.fields, opts);
+      var html = state.kind === 're' ? reAnnounceHtml(cc, state.fields, opts)
+        : (state.kind === 'shath' ? strikeOffHtml(cc, state.fields, opts) : taharriHtml(cc, state.fields, opts));
       if (printing) printHtml(html);
-      else downloadWord(html, (state.kind === 're' ? 'إعادة إعلان - ' : 'تحرى - ') + (str(state.fields.number) || 'بدون رقم') + '.doc');
+      else downloadWord(html, (state.kind === 're' ? 'إعادة إعلان - ' : (state.kind === 'shath' ? 'تجديد من الشطب - ' : 'تحرى - ')) + (str(state.fields.number) || 'بدون رقم') + '.doc');
       if (state.kind === 're') {
         persistExtra(state.index, {
           clientAddress: state.fields.clientAddress,
@@ -628,6 +772,16 @@
           courtPremises: state.fields.courtPremises
         });
         writeDefaults({ officeChoice: state.fields.officeChoice, lawyers: state.fields.lawyers });
+      } else if (state.kind === 'shath') {
+        persistExtra(state.index, {
+          clientAddress: state.fields.clientAddress,
+          clientNationalId: state.fields.clientNationalId,
+          oppAddress: state.fields.oppAddress,
+          oppNationalIds: state.fields.oppNationalIds,
+          circuitNo: state.fields.circuitNo,
+          courtPremises: state.fields.courtPremises
+        });
+        writeDefaults({ officeChoice: state.fields.officeChoice, lawyers: state.fields.lawyers, bailiffName: state.fields.bailiffName, bailiffOffice: state.fields.bailiffOffice });
       } else {
         persistExtra(state.index, { oppAddress: state.fields.oppAddress });
         writeDefaults({ prosecution: state.fields.prosecution, station: state.fields.station });
@@ -672,6 +826,16 @@
       reBtn.title = emph
         ? 'قرار الجلسة/السجل يتضمن إعادة إعلان — اضغط لتوليد الإعلان ببيانات هذه الجلسة'
         : 'توليد إعلان بصحيفة دعوى لإعادة الإعلان من بيانات هذه الجلسة';
+      var strikeBtn = actions.querySelector('#mkStrikeOffBtn');
+      if (isStrikeOffCase(c)) {
+        if (!strikeBtn) {
+          strikeBtn = makeButton('mkStrikeOffBtn', 'توليد تجديد من الشطب', 'shath');
+          strikeBtn.title = 'إعلان بتجديد الدعوى من الشطب ببيانات هذه القضية والجلسة';
+          actions.appendChild(strikeBtn);
+        }
+      } else if (strikeBtn) {
+        strikeBtn.remove();
+      }
       var tah = actions.querySelector('#mkTaharriBtn');
       if (isFamilyCase(c)) {
         if (!tah) actions.appendChild(makeButton('mkTaharriBtn', 'توليد تحرى', 'taharri'));
@@ -713,6 +877,7 @@
 
   window.mkCaseFormsOpenReAnnounce = function (index) { open('re', index); };
   window.mkCaseFormsOpenTaharri = function (index) { open('taharri', index); };
+  window.mkCaseFormsOpenStrikeOff = function (index) { open('shath', index); };
 
   // واجهة للاختبارات والفحص السريع.
   window.MK_CASE_FORMS_V13 = {
@@ -745,6 +910,17 @@
       var f = baseFields('taharri', c);
       Object.keys(overrides || {}).forEach(function (k) { f[k] = overrides[k]; });
       return taharriHtml(c, f, { logo: '' });
+    },
+    isStrikeOffCase: isStrikeOffCase,
+    strikeOffLines: function (c, overrides) {
+      var f = baseFields('shath', c);
+      Object.keys(overrides || {}).forEach(function (k) { f[k] = overrides[k]; });
+      return strikeOffLines(c, f);
+    },
+    strikeOffHtml: function (c, overrides) {
+      var f = baseFields('shath', c);
+      Object.keys(overrides || {}).forEach(function (k) { f[k] = overrides[k]; });
+      return strikeOffHtml(c, f, { logo: '' });
     },
     baseFields: baseFields
   };
