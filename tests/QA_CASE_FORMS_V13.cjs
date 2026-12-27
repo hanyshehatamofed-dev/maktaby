@@ -356,6 +356,29 @@ check('the strike-off button is mounted only for eligible case types', () =>
   source.includes("if (isStrikeOffCase(c)) {") &&
   source.includes('window.mkCaseFormsOpenStrikeOff'));
 
+check('the modal has an explicit save button and no auto-save on export', () => {
+  return source.includes('data-mkcf-save="1"') &&
+    source.includes('حفظ البيانات مع القضية') &&
+    source.includes('function persistCase(') &&
+    source.includes('function defaultsFor(');
+});
+check('exporting/printing never writes the case record', () => {
+  const iHandler = source.indexOf("e.target.closest('[data-mkcf-print]')");
+  const iSaveBranch = source.indexOf("e.target.closest('[data-mkcf-save]')");
+  if (iHandler < 0 || iSaveBranch < 0) return false;
+  const exportBlock = source.slice(iHandler, source.indexOf('var first = overlay.querySelector', iHandler));
+  // داخل مسار الطباعة/التصدير: ممنوع persistExtra، ومسموح writeDefaults (ذاكرة الجهاز فقط).
+  return exportBlock.indexOf('persistExtra(') === -1 &&
+    exportBlock.indexOf('writeDefaults(defaultsFor(') > -1;
+});
+check('save handler persists the case and reports the result', () => {
+  const iSaveBranch = source.indexOf("e.target.closest('[data-mkcf-save]')");
+  const block = source.slice(iSaveBranch, source.indexOf("e.target.closest('[data-mkcf-print]')", iSaveBranch));
+  return block.indexOf('persistCase(') > -1 && block.indexOf('noteResult(') > -1;
+});
+check('the note tells the user that printing and export do not change the case', () =>
+  source.includes('الطباعة والتصدير لا يغيّران بيانات القضية'));
+
 const failures = checks.filter(c => !c.ok);
 console.log(JSON.stringify({ passed: checks.length - failures.length, total: checks.length, checks }, null, 2));
 if (failures.length) process.exit(1);
