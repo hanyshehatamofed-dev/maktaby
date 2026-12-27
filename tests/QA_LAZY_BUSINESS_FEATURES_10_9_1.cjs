@@ -30,5 +30,5 @@ assert.ok(vite.includes('maktaby-(?:store|offline-sync|task-archive|weekly-overv
 // moved to js/maktaby-payroll.js and js/maktaby-ocr-upload.js, both loaded after login instead of
 // at boot, so the core renderer went from 692,336 to 602,307 bytes. The budget sits just above the
 // measured core so the next unplanned growth fails here instead of quietly shipping.
-assert.ok(fs.statSync(path.join(root,'src/js/renderer.js')).size<616000,'core renderer should stay inside its re-baselined budget (616,000 bytes; re-baselined 2026-12-26 for the approvals direct route and auto-scroll, measured 614,464)');
+assert.ok(fs.statSync(path.join(root,'src/js/renderer.js')).size<619000,'core renderer should stay inside its re-baselined budget (619,000 bytes; re-baselined 2026-12-27 for the clickable dashboard stat cards, measured 617,156)');
 console.log('MAKTABY lazy feature extraction QA: 17/17 passed');
