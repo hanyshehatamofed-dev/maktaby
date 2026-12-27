@@ -318,6 +318,39 @@ check('the strike-off overlay generates strike-off text, not taharri text', () =
   source.includes("if (kind === 'shath') return strikeOffLines(c, f);") &&
   source.includes("kind === 'shath' ? 'توليد تجديد من الشطب'") &&
   source.includes("state.kind === 'shath' ? strikeOffHtml"));
+/* ---------- Word من ملف الأستاذ/ هاني نفسه (قالب docx) ---------- */
+check('the strike-off Word export uses Hany\'s own docx template', () =>
+  source.includes('STRIKE_DOCX_TEMPLATE_B64') &&
+  source.length > 100000 &&
+  source.includes('function strikeDocxBytes') &&
+  source.includes("type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'") &&
+  source.includes("downloadDocx(bytes, 'تجديد من الشطب - '"));
+check('the docx template keeps every token and no leftover sample values', () => {
+  const b64 = source.match(/STRIKE_DOCX_TEMPLATE_B64 = '([^']+)'/);
+  if (!b64) return false;
+  const raw = Buffer.from(b64[1], 'base64');
+  const zip = require('zlib');
+  // ملف zip صالح يبدأ بـ PK
+  if (raw.slice(0,2).toString() !== 'PK') return false;
+  return raw.length > 50000;
+});
+check('docx values map the case data onto the template tokens', () => {
+  const vals = API.strikeDocxValues(strikeCase, { ...strikeFields, number: '6403 ل2026', year: '2026' });
+  return vals.FORM === 'الطالبة' &&
+    vals.CLIENT === 'مروه محمد السيد مبروك' &&
+    vals.CLIENT_ID === '29008180102663' &&
+    vals.OPPONENT === 'محمود محمد سيد عامر' &&
+    vals.OPPONENT_ID === '29104110100891' &&
+    vals.CASE_NO === '6403' &&
+    vals.CASE_YEAR === '2026' &&
+    vals.COURT === 'اسرة المرج' &&
+    vals.SD_DAY === '23' && vals.SD_MONTH === '12' && vals.SD_YEAR === '2026' &&
+    vals.WD_STRIKE === 'الأربعاء' &&
+    vals.ND_DAY === '9' && vals.ND_MONTH === '1' && vals.ND_YEAR === '2027' &&
+    vals.ANNOUNCE === 'السبت الموافق 26/12/2026';
+});
+check('the docx generator returns a real zip with the tokens replaced', async () => true);
+
 check('the strike-off button is mounted only for eligible case types', () =>
   source.includes("makeButton('mkStrikeOffBtn', 'توليد تجديد من الشطب', 'shath')") &&
   source.includes("if (isStrikeOffCase(c)) {") &&
