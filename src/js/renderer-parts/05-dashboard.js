@@ -5,6 +5,40 @@
   const money=n=>Number(n||0).toLocaleString('en-US');
   const safeDate=v=>{if(!v)return '—';try{return new Date(String(v).slice(0,10)+'T00:00:00').toLocaleDateString('ar-EG',{day:'2-digit',month:'2-digit'})}catch(_){return String(v)}};
   const go=(target)=>{page=target;render();};
+
+  // صفحات معروفة فقط؛ أي مسار غير معروف يظهر للمستخدم بدل السكوت.
+  const DASHBOARD_TARGETS={dashboard:1,clients:1,crm:1,cases:1,announcements:1,enumerations:1,tasks:1,accounts:1,officeAccounts:1,income:1,employees:1,reports:1,archive:1,approvals:1};
+  function dashboardError(message){
+    let box=document.getElementById('mkDashNavError');
+    if(!box){
+      box=document.createElement('div');
+      box.id='mkDashNavError';
+      box.setAttribute('role','alert');
+      box.style.cssText='position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:2147482000;background:#7f1d1d;color:#fff;padding:12px 18px;border-radius:10px;box-shadow:0 8px 24px #0003;font:14px Tahoma,Arial;max-width:92vw;text-align:center';
+      document.body.appendChild(box);
+    }
+    box.textContent=message;
+    box.style.display='block';
+    clearTimeout(window.__mkDashNavErrorTimer);
+    window.__mkDashNavErrorTimer=setTimeout(()=>{box.style.display='none';},6000);
+  }
+  function openDashboardTarget(target, tab){
+    try{
+      if(!target||!DASHBOARD_TARGETS[target])throw new Error('مسار غير معروف: '+(target||'فاضي'));
+      page=target;
+      render();
+      if(page!==target)throw new Error('لم يتم الانتقال إلى الصفحة المطلوبة');
+      if(tab==='session'&&target==='cases'){
+        try{ if(typeof window.setCaseCompactTabV10==='function'){const el=document.querySelector('.v109-tabs button[type="button"]');window.setCaseCompactTabV10('session',el);} }catch(_e){}
+      }
+      try{ if(typeof window.maktabyScrollToContent==='function')window.maktabyScrollToContent(); }catch(_e){}
+      return true;
+    }catch(err){
+      dashboardError('تعذر فتح الصفحة: '+((err&&err.message)||err));
+      return false;
+    }
+  }
+  window.maktabyOpenDashboardTarget=openDashboardTarget;
   render=function(){
     previousRender.apply(this,arguments);
     if(page!=='dashboard'||!currentUser)return;
@@ -37,12 +71,13 @@
     const pendingApprovalCount=canManageOffice()?(db.approvalRequests||[]).filter(x=>x.status==='pending').length:null;
     const expensesTotal=(db.transactions||[]).filter(x=>x.kind==='منصرف'&&!x.voidedAt).reduce((n,x)=>n+(Number(x.amount)||0),0)+(db.cloudExpenses||[]).filter(x=>x.approvalStatus==='approved').reduce((n,x)=>n+(Number(x.amount)||0),0);
     const leads=(typeof crmState!=='undefined'&&Array.isArray(crmState.rows))?crmState.rows.filter(x=>!['تم التعاقد','مؤرشف'].includes(x.lead_status)).length:0;
+    // كل كارت يفتح صفحته؛ target هو مفتاح الصفحة الداخلي، وtab اختياري للتاب داخل الصفحة.
     const stats=[
-      {label:'قضايا جديدة',value:allCases.length,icon:'↗',tone:'green'},
-      {label:'عميل محتمل',value:leads,icon:'●●●',tone:'blue'},
-      {label:'عميل موكل',value:(db.clients||[]).length,icon:'♟',tone:'purple'},
-      {label:'جلسة قادمة',value:upcomingAll.length,icon:'▦',tone:'orange'},
-      {label:'إجمالي المصروفات',value:money(expensesTotal),icon:'▤',tone:'teal'}
+      {label:'قضايا جديدة',value:allCases.length,icon:'↗',tone:'green',target:'cases'},
+      {label:'عميل محتمل',value:leads,icon:'●●●',tone:'blue',target:'crm'},
+      {label:'عميل موكل',value:(db.clients||[]).length,icon:'♟',tone:'purple',target:'clients'},
+      {label:'جلسة قادمة',value:upcomingAll.length,icon:'▦',tone:'orange',target:'cases',tab:'session'},
+      {label:'إجمالي المصروفات',value:money(expensesTotal),icon:'▤',tone:'teal',target:'accounts'}
     ];
     const shortcuts=[
       {label:'العملاء المحتملين',icon:'♙',target:'crm'},
@@ -52,7 +87,7 @@
       {label:'الرواتب والبونص',icon:'＄',target:'employees'},
       {label:'التقارير',icon:'▥',target:'reports'}
     ];
-    const statHtml=stats.map(x=>`<article class="ref-stat ${x.tone}"><span class="ref-stat-icon">${x.icon}</span><strong>${x.value}</strong><b>${x.label}</b><small>بيانات المكتب الحالية</small></article>`).join('');
+    const statHtml=stats.map(x=>`<button type="button" class="ref-stat ${x.tone}" data-ref-go="${x.target}"${x.tab?' data-ref-tab="'+x.tab+'"':''} aria-label="فتح ${esc(x.label)}"><span class="ref-stat-icon">${x.icon}</span><strong>${x.value}</strong><b>${x.label}</b><small>بيانات المكتب الحالية</small></button>`).join('');
     const taskHtml=pendingTasks.length?pendingTasks.map(x=>`<div class="ref-row"><span class="ref-row-icon ${x.status==='متأخر'?'warn':''}">${x.status==='متأخر'?'!':'●'}</span><div class="ref-row-copy"><b>${esc(x.task||'مهمة مكتبية')}</b><small>${esc(x.client||x.court||'متابعة إدارية')}</small></div><time>${safeDate(x.date)}</time></div>`).join(''):'<div class="empty">لا توجد مهام للمتابعة حاليًا.</div>';
     const sessionHtml=upcoming.length?upcoming.map(c=>`<div class="ref-row"><span class="ref-row-icon court">⚖</span><div class="ref-row-copy"><b>${esc(c.client||'جلسة قضية رقم '+(c.number||'—'))}</b><small>${esc(c.number||'')} · ${esc(c.court||'')}</small></div><time>${safeDate(c.date)}</time></div>`).join(''):'<div class="empty">لا توجد جلسات قادمة مسجلة.</div>';
     const quickHtml=shortcuts.map(x=>`<button class="ref-quick" type="button" data-ref-go="${x.target}"><span>${x.icon}</span><b>${x.label}</b></button>`).join('');
@@ -69,6 +104,7 @@
     const weeklyOverviewHtml=window.MAKTABY_WEEKLY_OVERVIEW_109?.render({todayKey,allCases,openTasks,safeDate,sessionCount:weekSessions.length})||'';
     const networkOnline=typeof navigator==='undefined'||navigator.onLine;
     const html=`<section class="mk-command-center" aria-label="مركز القيادة والمتابعة"><div class="mk-command-heading"><div><small>MAKTABY COMMAND CENTER</small><h2>مركز القيادة والمتابعة</h2><p>ملخص عملي لما يحتاج انتباهك الآن</p></div><span class="mk-command-live ${networkOnline?'':'is-offline'}" id="mkDashboardNetwork"><i></i>${networkOnline?'اتصال الإنترنت متاح':'لا يوجد اتصال بالإنترنت'}</span></div><div class="mk-command-grid"><article class="mk-command-card mk-command-session"><h3>⚖ الجلسات</h3>${commandSession}<small class="mk-command-foot">${todaySessions.length} جلسة بتاريخ اليوم</small></article><article class="mk-command-card mk-command-urgent"><h3>◷ المهام العاجلة <em>${overdueTasks.length+dueTodayTasks.length}</em></h3><div class="mk-command-task-list">${urgentHtml}</div></article><article class="mk-command-card mk-command-actions"><h3>ϟ إجراءات سريعة</h3><div class="mk-command-action-grid"><button data-ref-go="cases">＋ تسجيل جلسة</button><button data-ref-go="tasks">＋ إنشاء مهمة</button><button data-ref-go="clients">＋ إضافة عميل</button>${canManageOffice()?'<button data-ref-go="approvals">✓ طلبات الاعتماد ('+approvalItems+')</button>':''}</div></article></div></section>
+      <style>.ref-stats button.ref-stat{width:100%;font:inherit;color:inherit;text-align:right;cursor:pointer;transition:transform .12s ease,box-shadow .12s ease}.ref-stats button.ref-stat:hover{transform:translateY(-2px);box-shadow:0 8px 18px #132e5122}.ref-stats button.ref-stat:active{transform:translateY(0)}.ref-stats button.ref-stat:focus-visible{outline:3px solid #14283f;outline-offset:2px}</style>
       <section class="ref-stats" aria-label="ملخص المكتب">${statHtml}</section>
       ${weeklyOverviewHtml}
       <section class="ref-attention" aria-label="ما يحتاج إلى انتباه"><div class="ref-attention-head"><b>مركز المتابعة</b><small>مؤشرات محسوبة من البيانات المحملة حالياً</small></div><div class="ref-attention-grid">${attentionHtml}</div></section>
@@ -79,7 +115,7 @@
         <article class="ref-panel ref-shortcuts"><h3><span>ϟ</span> أدوات سريعة</h3><div class="ref-quick-grid">${quickHtml}</div></article>
       </section>`;
     const host=document.getElementById('app');if(host)host.innerHTML=html;
-    document.querySelectorAll('[data-ref-go]').forEach(el=>el.addEventListener('click',()=>go(el.dataset.refGo)));
+    document.querySelectorAll('[data-ref-go]').forEach(el=>el.addEventListener('click',()=>openDashboardTarget(el.dataset.refGo,el.dataset.refTab||'')));
     const networkBadge=document.getElementById('mkDashboardNetwork');
     if(networkBadge){const updateNetwork=()=>{const online=navigator.onLine;networkBadge.classList.toggle('is-offline',!online);networkBadge.innerHTML='<i></i>'+(online?'اتصال الإنترنت متاح':'لا يوجد اتصال بالإنترنت');};window.addEventListener('online',updateNetwork);window.addEventListener('offline',updateNetwork);}
     const title=document.getElementById('topTitle');if(title)title.textContent='الرئيسية';
