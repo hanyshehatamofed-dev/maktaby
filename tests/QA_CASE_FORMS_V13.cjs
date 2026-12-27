@@ -295,6 +295,10 @@ check('strike-off document escapes html in case data', () => {
   const nasty = API.strikeOffHtml({ ...strikeCase, clients: ['<b>x</b>'], client: '<b>x</b>' }, strikeFields);
   return nasty.includes('&lt;b&gt;') && !nasty.includes('<b>x</b>');
 });
+check('the strike-off overlay generates strike-off text, not taharri text', () =>
+  source.includes("if (kind === 'shath') return strikeOffLines(c, f);") &&
+  source.includes("kind === 'shath' ? 'توليد تجديد من الشطب'") &&
+  source.includes("state.kind === 'shath' ? strikeOffHtml"));
 check('the strike-off button is mounted only for eligible case types', () =>
   source.includes("makeButton('mkStrikeOffBtn', 'توليد تجديد من الشطب', 'shath')") &&
   source.includes("if (isStrikeOffCase(c)) {") &&
