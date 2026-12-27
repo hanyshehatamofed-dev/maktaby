@@ -25,6 +25,11 @@
   var DOT_LINE = '................................';
   var ORD = ['أولًا', 'ثانيًا', 'ثالثًا', 'رابعًا', 'خامسًا', 'سادسًا', 'سابعًا', 'ثامنًا', 'تاسعًا', 'عاشرًا'];
   var OFFICE_CHOICE_DEFAULT = 'مكتب الأستاذ/ هاني شحاته المحامي، الكائن بجسر السويس – 1 مجدي يوسف – النزهة – القاهرة';
+  // أسماء السادة المحامين كما هي في نموذج الأستاذ/ هاني (بوكس أعلى يسار النموذج).
+  var STRIKE_LAWYERS_DEFAULT = 'الاساتذه\nاسامه رشيد\n**\nسيف الدين عصام\nانطونيوس امجد\nفايزه حربى';
+  var STRIKE_OFFICE_CHOICE_DEFAULT = 'مكتب الاستاذ / هانى شحاته  المحامي';
+  var STRIKE_OFFICE_ADDRESS_DEFAULT = '1 مجدي يوسف من جسر السويس – النزهه برج السندس';
+  var STRIKE_FOOTER_DEFAULT = '1 ش مجدى يوسف – من جسر السويس برج السندس  --- موبايل 01273996287';
   var FAMILY_MARKERS = ['اسره', 'أسرة', 'الاسرة', 'الأسرة', 'شئون الاسرة', 'شئون الأسرة'];
 
   /* ---------- أدوات ---------- */
@@ -173,7 +178,9 @@
       prosecution: str(d.prosecution),
       station: str(d.station),
       bailiffName: str(d.bailiffName),
-      bailiffOffice: str(d.bailiffOffice)
+      bailiffOffice: str(d.bailiffOffice),
+      officeAddress: str(d.officeAddress),
+      footerAddress: str(d.footerAddress)
     };
   }
   function writeDefaults(patch) {
@@ -307,37 +314,33 @@
     if (!ops.length) ops = [''];
     var ids = listLines(f.oppNationalIds);
     var announce = str(f.announceDate);
-    out.push({ r: 't', s: 'إنه فى يوم ' + (announce ? datePhrase(announce) : DOTS + ' الموافق ..../..../....') });
-    out.push({ r: 't', s: 'بناءً على طلب السيد/ ' + v(f.client) + ' — رقم قومى / ' + v(f.clientNationalId) });
-    var officeChoice = str(f.officeChoice);
-    out.push({ r: 't', s: 'المقيم/بـ ' + v(f.clientAddress) + ' ومحل' + (fem ? 'ها' : 'ه') + ' المختار ' + (officeChoice || DOTS) + (officeChoice.indexOf('المحامي') !== -1 ? '' : ' المحامي') });
-    out.push({ r: 't', s: 'أنا ' + v(f.bailiffName) + ' محضر ' + v(f.bailiffOffice) + ' الجزئية قد انتقلت فى التاريخ المذكور أعلاه وأعلنت:' });
+    var wdStrike = str(f.strikeDate) ? (weekdayAr(toISO(f.strikeDate)) || DOTS) : DOTS;
+    var wdNew = str(f.newDate) ? (weekdayAr(toISO(f.newDate)) || DOTS) : DOTS;
+    out.push({ r: 't', s: 'انه فى يوم ' + (announce ? datePhrase(announce) : DOTS + ' الموافق        /     /') });
+    out.push({ r: 't', s: 'بناء على طلب السيدة / ' + v(f.client) + ' - رقم قومى / ' + v(f.clientNationalId) });
+    out.push({ r: 't', s: 'المقيمه/بـ  ' + v(f.clientAddress) + '   ومحلها المختار مكتب الاستاذ / ' + v(f.lawyer) + '  المحامي' });
+    out.push({ r: 't', s: 'والكائن مكتبه فى ' + v(f.officeAddress) });
+    out.push({ r: 't', s: 'انا ' + v(f.bailiffName) + '      محضر ' + v(f.bailiffOffice) + ' الجزئية قد انتقلت فى التاريخ المذكور اعلاه واعلنت :' });
     ops.forEach(function (o, i) {
       var id = ids[i] || (ids.length === 1 ? ids[0] : '');
-      out.push({ r: 't', s: 'السيد/ ' + v(o) + ' — رقم قومى / ' + v(id) });
+      out.push({ r: 't', s: 'السيد/ ' + v(o) + '    رقم قومى / ' + v(id) });
     });
     out.push({ r: 't', s: 'المقيم بــ ' + v(f.oppAddress) });
-    out.push({ r: 't', s: 'مخاطبًا مع/ ' + DOT_LINE });
-    out.push({ r: 'c', s: 'وأعلنته بالآتى:' });
+    out.push({ r: 't', s: '  مخاطبا مع       ' + DOT_LINE });
+    out.push({ r: 'c', s: 'وأعلنته بالأتـى' });
+    out.push({ r: 't', s: 'اقامت ' + form + '  الدعوى  رقم   ' + v(str(f.number).replace(/\s*ل\s*\d{4}\s*$/, '')) + ' ل ' + v(f.year) + ' · ' + (str(f.court) || DOTS) + (str(f.subject) ? ' ' + str(f.subject) : '') + '   وتحدد لنظرها  يوم ' + wdStrike });
+    out.push({ r: 't', s: 'جلسه    ' + (str(f.strikeDate) ? dmy(f.strikeDate) : DOTS) });
+    out.push({ r: 't', s: 'ولظروف قهريه لم تتمكن  ' + form + '   او وكيلها من الحضور فقررت هيئه المحكمه شطب الدعوى' });
+    out.push({ r: 't', s: 'وحيث يهم ' + form + '  تجديد الدعوى  من الشطب' });
+    out.push({ r: 'c', s: 'بناء عليه' });
     out.push({
       r: 't',
-      s: 'أقام' + (fem ? 'ت' : '') + ' ' + form + ' الدعوى رقم ' + v(str(f.number).replace(/\s*ل\s*\d{4}\s*$/, '')) + ' لسنة ' + v(f.year) +
-        ' — ' + (str(f.court) || DOTS) + (str(f.caseType) && norm(f.court).indexOf(norm(f.caseType)) === -1 ? ' ' + str(f.caseType) : '') +
-        ' وتحدد لنظرها يوم ' + (str(f.strikeDate) ? (weekdayAr(toISO(f.strikeDate)) || DOTS) : DOTS) +
-        ' جلسة ' + (str(f.strikeDate) ? dmy(f.strikeDate) : DOTS)
+      s: ' انا المحضر   سالف الذكر قد انتقلت فى التاريخ المذكور اعلاه الى حيث محل اقامة المستانف ضده  وسلمته صورة من اصل هذا الاعلان  وكلفته بالحضور امام محكمة ' +
+        (str(f.court) || DOTS) + ' امام الدائرة (   ' + v(f.circuitNo) + '   ) الكائنة ' + v(f.courtPremises) +
+        '  وذلك بجلستها العلنية التى ستنعقد فى تمام الساعة التاسعة وما بعدها من صباح يوم ' + wdNew +
+        '  الموافق ' + (str(f.newDate) ? dmy(f.newDate) : '...../..../') + '      وذلك لسماعها الحكم  بالطلبات الوارده باصل الصحيفه'
     });
-    out.push({ r: 't', s: 'ولظروف قهرية لم ' + (fem ? 'تتمكن ' : 'يتمكن ') + form + ' أو وكيل' + (fem ? 'ها' : 'ه') + ' من الحضور فقررت هيئة المحكمة شطب الدعوى' });
-    out.push({ r: 't', s: 'وحيث يهم ' + form + ' تجديد الدعوى من الشطب' });
-    out.push({ r: 'c', s: 'بناءً عليه' });
-    out.push({
-      r: 't',
-      s: 'أنا المحضر سالف الذكر قد انتقلت فى التاريخ المذكور أعلاه إلى حيث محل إقامة المعلن إليه وسلمته صورة من أصل هذا الإعلان وكلفته بالحضور أمام محكمة ' +
-        (str(f.court) || DOTS) + ' أمام الدائرة ( ' + v(f.circuitNo) + ' ) الكائنة بـ ' + v(f.courtPremises) +
-        ' وذلك بجلستها العلنية التى ستنعقد فى تمام الساعة التاسعة وما بعدها من صباح يوم ' +
-        (str(f.newDate) ? datePhrase(f.newDate) : '........ الموافق ..../..../....') +
-        ' وذلك لسماعها الحكم بالطلبات الواردة بأصل الصحيفة'
-    });
-    out.push({ r: 't', s: 'ولأجل العلم /' });
+    out.push({ r: 't', s: 'ولاجل العلم /' });
     return out;
   }
 
@@ -416,21 +419,19 @@
 
   function strikeOffHtml(c, f, opts) {
     var logo = (opts && opts.logo) || '';
-    var lawyers = listLines(f.lawyers);
-    var lawyersCell = lawyers.length ? lawyers.map(escA).join('<br>') : escA(DOTS);
     var form = formOf(f);
     var fem = isFem(f);
+    var lawyersRaw = str(f.lawyers) || STRIKE_LAWYERS_DEFAULT;
+    var lawyersCell = lawyersRaw.split(/\r?\n|،/).map(str).filter(Boolean).map(escA).join('<br>');
     var topic = '<span class="lbl">الموضوع</span><br>تجديد الدعوى من الشطب<br>كطلب ' + escA(form) +
-      ' وتحت مسئولي' + (fem ? 'تها' : 'ته') + '<br>وكيل ' + escA(form) + '<br>' + escA(str(f.lawyer) || 'هاني شحاته') +
-      '<br>فى الدعوى رقم ' + escA(v(f.number)) + ' لسنة ' + escA(v(f.year)) +
-      '<br>' + escA(str(f.caseType) || DOTS) + ' ' + escA(str(f.court) || DOTS);
+      ' وتحت مسئولي' + (fem ? 'تها' : 'ته') + '<br>وكيل ' + escA(form) + '<br>' + escA(str(f.lawyer) || 'هانى شحاته');
     var generated = strikeOffLines(c, f);
     var roles = generated.map(function (x) { return x.r; });
     var lines = (opts && opts.lines && opts.lines.length) ? opts.lines : generated.map(function (x) { return x.s; });
-    var inner = headHtml(logo, 'إعلان بصحيفة دعوى — تجديد الدعوى من الشطب') +
-      '<table class="hd"><tr><td class="topic">' + topic + '</td><td class="lawyers"><span class="lbl">الأساتذة</span><br>' + lawyersCell + '</td></tr></table>' +
+    var inner = headHtml(logo, 'إعلان بتجديد الدعوى من الشطب') +
+      '<table class="hd"><tr><td class="topic">' + topic + '</td><td class="lawyers">' + lawyersCell + '</td></tr></table>' +
       paragraphsHtml(lines, roles) +
-      '<div class="foot">وكيل ' + escA(form) + ' — المحامي<b>' + escA(str(f.lawyer) || 'هاني شحاته') + '</b></div>';
+      '<div class="foot">' + escA(str(f.footerAddress) || STRIKE_FOOTER_DEFAULT) + '</div>';
     return wrapDoc('تجديد من الشطب — ' + (str(f.number) || 'بدون رقم دعوى'), inner);
   }
 
@@ -510,26 +511,28 @@
     if (kind === 'shath') {
       return [
         ['client', 'الطالب (الموكل)', 'text', 1],
-        ['clientForm', 'صيغة الموكل في الإعلان', 'select', 0, ['الطالب', 'الطالبة']],
+        ['clientForm', 'صيغة الموكل في الإعلان', 'select', 0, ['الطالبة', 'الطالب']],
         ['clientNationalId', 'الرقم القومي للطالب', 'text'],
-        ['clientAddress', 'عنوان الطالب', 'text', 1],
-        ['officeChoice', 'محل الطالب المختار', 'text', 1],
+        ['clientAddress', 'عنوان الطالب (المقيمه/بـ)', 'text', 1],
+        ['lawyer', 'اسم المحامي', 'text'],
+        ['officeChoice', 'محل الطالب المختار (مكتب الاستاذ / …)', 'text', 1],
+        ['officeAddress', 'عنوان المكتب (والكائن مكتبه فى)', 'text', 1],
         ['opponents', 'المعلن إليهم (اسم في كل سطر)', 'area', 1],
         ['oppNationalIds', 'الأرقام القومية للمعلن إليهم (رقم في كل سطر)', 'area', 1],
-        ['oppAddress', 'عنوان المعلن إليهم', 'text', 1],
+        ['oppAddress', 'عنوان المعلن إليهم (المقيم بــ)', 'text', 1],
         ['number', 'رقم الدعوى', 'text'],
         ['year', 'سنة الدعوى', 'text'],
-        ['caseType', 'نوع الدعوى', 'text'],
         ['court', 'المحكمة', 'text'],
+        ['subject', 'موضوع الدعوى (يُطبع بعد المحكمة)', 'text'],
         ['circuitNo', 'رقم الدائرة', 'text'],
-        ['courtPremises', 'مقر المحكمة (الكائنة بـ)', 'text', 1],
+        ['courtPremises', 'مقر المحكمة (الكائنة …)', 'text', 1],
         ['strikeDate', 'تاريخ الجلسة التي شُطبت فيها (يوم/شهر/سنة)', 'dtext'],
         ['announceDate', 'تاريخ الإعلان (يوم/شهر/سنة)', 'dtext'],
         ['newDate', 'تاريخ جلسة التجديد (يوم/شهر/سنة)', 'dtext'],
         ['bailiffName', 'اسم المحضر', 'text'],
         ['bailiffOffice', 'المحضرية (محضر … الجزئية)', 'text'],
-        ['lawyer', 'اسم المحامي الموقّع', 'text'],
-        ['lawyers', 'أسماء السادة المحامين (ترويسة)', 'area', 1]
+        ['lawyers', 'بوكس السادة المحامين (سطر لكل اسم)', 'area', 1],
+        ['footerAddress', 'عنوان المكتب أسفل المستند', 'text', 1]
       ];
     }
     return [
@@ -703,10 +706,12 @@
         clientRec = (db.clients || []).filter(function (x) { return x && norm(x.name) === cname; })[0] || null;
       } catch (e) {}
       f.year = yearFrom({ number: c.number, date: previousSession(c) || str(c.date) });
-      f.clientForm = 'الطالب';
+      f.clientForm = 'الطالبة';
       f.clientNationalId = extra.clientNationalId || str(clientRec && clientRec.nationalId);
       f.clientAddress = extra.clientAddress;
-      f.officeChoice = d.officeChoice;
+      f.officeChoice = str(d.officeChoice) || STRIKE_OFFICE_CHOICE_DEFAULT;
+      f.officeAddress = str(d.officeAddress) || STRIKE_OFFICE_ADDRESS_DEFAULT;
+      f.subject = str(c.subject);
       f.oppNationalIds = extra.oppNationalIds;
       f.oppAddress = extra.oppAddress;
       f.circuitNo = extra.circuitNo || str(c.circuit);
@@ -715,7 +720,8 @@
       f.announceDate = (typeof today === 'function') ? today() : '';
       f.bailiffName = d.bailiffName;
       f.bailiffOffice = d.bailiffOffice;
-      f.lawyers = d.lawyers;
+      f.lawyers = str(d.lawyers) || STRIKE_LAWYERS_DEFAULT;
+      f.footerAddress = str(d.footerAddress) || STRIKE_FOOTER_DEFAULT;
     } else {
       f.prosecution = d.prosecution;
       f.station = d.station;
@@ -781,7 +787,7 @@
           circuitNo: state.fields.circuitNo,
           courtPremises: state.fields.courtPremises
         });
-        writeDefaults({ officeChoice: state.fields.officeChoice, lawyers: state.fields.lawyers, bailiffName: state.fields.bailiffName, bailiffOffice: state.fields.bailiffOffice });
+        writeDefaults({ officeChoice: state.fields.officeChoice, lawyers: state.fields.lawyers, bailiffName: state.fields.bailiffName, bailiffOffice: state.fields.bailiffOffice, officeAddress: state.fields.officeAddress, footerAddress: state.fields.footerAddress });
       } else {
         persistExtra(state.index, { oppAddress: state.fields.oppAddress });
         writeDefaults({ prosecution: state.fields.prosecution, station: state.fields.station });
