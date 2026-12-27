@@ -203,11 +203,19 @@ check('strike-off is offered for civil, appeal, family and labour cases', () =>
   API.isStrikeOffCase({ caseType: 'أسرة' }) === true &&
   API.isStrikeOffCase({ caseType: 'عمال' }) === true &&
   API.isStrikeOffCase({ caseType: 'مدني', court: 'استئناف القاهرة' }) === true);
+check('strike-off stays available when the case type was typed freehand', () =>
+  API.isStrikeOffCase({ caseType: 'استئناف اجر مسكن' }) === true &&
+  API.isStrikeOffCase({ caseType: 'تعويض' }) === true &&
+  API.isStrikeOffCase({ caseType: 'طرد لعدم سداد الاجره' }) === true &&
+  API.isStrikeOffCase({ caseType: 'قسمه مال شائع' }) === true &&
+  API.isStrikeOffCase({ caseType: '' , court: 'محكمة الأسرة بالمرج' }) === true);
 check('strike-off is never offered for criminal cases', () =>
   API.isStrikeOffCase({ caseType: 'جنح' }) === false &&
   API.isStrikeOffCase({ caseType: 'جنح', court: 'جنح مدينة نصر' }) === false &&
   API.isStrikeOffCase({ caseType: 'جنايات' }) === false &&
-  API.isStrikeOffCase({ caseType: 'مدني', court: 'جنح مستأنف القاهرة' }) === false);
+  API.isStrikeOffCase({ caseType: 'مخالفات' }) === false &&
+  API.isStrikeOffCase({ caseType: 'مدني', court: 'جنح مستأنف القاهرة' }) === false &&
+  API.isStrikeOffCase({ caseType: 'تعويض', subject: 'جنايات' }) === false);
 
 const strikeFields = {
   clientForm: 'الطالبة',
