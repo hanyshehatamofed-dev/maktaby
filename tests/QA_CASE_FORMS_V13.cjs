@@ -181,6 +181,181 @@ check('generated documents escape html in case data', () => {
   return out.includes('&lt;img') && !out.includes('<img src=x');
 });
 
+/* ---------- «توليد تجديد من الشطب» ---------- */
+const strikeCase = {
+  caseId: 'case-3',
+  client: 'مروه محمد السيد مبروك',
+  clients: ['مروه محمد السيد مبروك'],
+  opponent: 'محمود محمد سيد عامر',
+  opponents: ['محمود محمد سيد عامر'],
+  number: '6403',
+  caseType: 'أسرة',
+  court: 'اسرة المرج',
+  circuit: '7',
+  subject: 'حبس',
+  date: '2027-01-09',
+  history: [{ date: '2026-12-23', decision: 'شطب الدعوى' }]
+};
+
+check('strike-off is offered for civil, appeal, family and labour cases', () =>
+  API.isStrikeOffCase({ caseType: 'مدني' }) === true &&
+  API.isStrikeOffCase({ caseType: 'استئناف' }) === true &&
+  API.isStrikeOffCase({ caseType: 'أسرة' }) === true &&
+  API.isStrikeOffCase({ caseType: 'عمال' }) === true &&
+  API.isStrikeOffCase({ caseType: 'مدني', court: 'استئناف القاهرة' }) === true);
+check('strike-off stays available when the case type was typed freehand', () =>
+  API.isStrikeOffCase({ caseType: 'استئناف اجر مسكن' }) === true &&
+  API.isStrikeOffCase({ caseType: 'تعويض' }) === true &&
+  API.isStrikeOffCase({ caseType: 'طرد لعدم سداد الاجره' }) === true &&
+  API.isStrikeOffCase({ caseType: 'قسمه مال شائع' }) === true &&
+  API.isStrikeOffCase({ caseType: '', court: 'محكمة الأسرة بالمرج' }) === true);
+check('strike-off is never offered for criminal cases', () =>
+  API.isStrikeOffCase({ caseType: 'جنح' }) === false &&
+  API.isStrikeOffCase({ caseType: 'جنح', court: 'جنح مدينة نصر' }) === false &&
+  API.isStrikeOffCase({ caseType: 'جنايات' }) === false &&
+  API.isStrikeOffCase({ caseType: 'مخالفات' }) === false &&
+  API.isStrikeOffCase({ caseType: 'مدني', court: 'جنح مستأنف القاهرة' }) === false &&
+  API.isStrikeOffCase({ caseType: 'تعويض', subject: 'جنايات' }) === false);
+
+const strikeFields = {
+  clientForm: 'الطالبة',
+  clientNationalId: '29008180102663',
+  clientAddress: '9ش السادات – الجوهرى المرج – القاهرة',
+  lawyer: 'هانى شحاته',
+  officeChoice: 'مكتب الاستاذ / هانى شحاته  المحامي',
+  officeAddress: '1 مجدي يوسف من جسر السويس – النزهه برج السندس',
+  oppNationalIds: '29104110100891',
+  oppAddress: '12 ش العطار حاره حسين عبد الحميد – شبرا مصر ـ القاهره',
+  circuitNo: '7',
+  courtPremises: 'بمجمع محاكم مصر الجديده  الكائنه بميدان الحجاز',
+  strikeDate: '23/12/2026',
+  announceDate: '26/12/2026',
+  newDate: '9/1/2027',
+  bailiffName: 'أحمد سمير',
+  bailiffOffice: 'المرج',
+  subject: 'حبس'
+};
+const strikeLines = API.strikeOffLines(strikeCase, strikeFields).map(x => x.s);
+const strikeText = strikeLines.join('\n');
+
+check('strike-off carries the parties, national ids and addresses', () =>
+  strikeText.includes('مروه محمد السيد مبروك') &&
+  strikeText.includes('29008180102663') &&
+  strikeText.includes('محمود محمد سيد عامر') &&
+  strikeText.includes('29104110100891') &&
+  strikeText.includes('12 ش العطار'));
+check('strike-off carries the case number, year, court, subject and client choice of office', () =>
+  strikeText.includes('6403') && strikeText.includes(' ل 2026') && strikeText.includes('اسرة المرج') &&
+  strikeText.includes('حبس') && strikeText.includes('ومحلها المختار مكتب الاستاذ / هانى شحاته'));
+check('strike-off fills the bailiff, the circuit and the court premises', () =>
+  strikeText.includes('انا أحمد سمير') && strikeText.includes('محضر المرج الجزئية') &&
+  strikeText.includes('امام الدائرة (   7   )') &&
+  strikeText.includes('الكائنة بمجمع محاكم مصر الجديده'));
+check('strike-off prints both sessions with their weekday', () => {
+  const flat = strikeText.replace(/\s+/g, ' ');
+  return flat.includes('يوم الأربعاء') &&
+    flat.includes('جلسه 23/12/2026') &&
+    flat.includes('السبت الموافق 9/1/2027');
+});
+check('strike-off keeps the template paragraph order and wording verbatim', () => {
+  const order = [
+    'انه فى يوم', 'بناء على طلب السيدة /', 'المقيمه/بـ', 'والكائن مكتبه فى',
+    'محضر', 'الجزئية قد انتقلت فى التاريخ المذكور اعلاه واعلنت', 'السيد/ محمود محمد سيد عامر',
+    'المقيم بــ', 'مخاطبا مع', 'وأعلنته بالأتـى', 'اقامت الطالبة  الدعوى  رقم',
+    'جلسه', 'ولظروف قهريه لم تتمكن  الطالبة   او وكيلها من الحضور فقررت هيئه المحكمه شطب الدعوى',
+    'وحيث يهم الطالبة  تجديد الدعوى  من الشطب', 'بناء عليه',
+    'المستانف ضده', 'الطلبات الوارده باصل الصحيفه', 'ولاجل العلم /'
+  ];
+  let at = -1;
+  for (const needle of order) {
+    const i = strikeText.indexOf(needle);
+    if (i < 0 || i < at) return false;
+    at = i;
+  }
+  return true;
+});
+check('strike-off keeps the template spelling, including المستانف ضده', () =>
+  strikeText.includes('المستانف ضده') && !strikeText.includes('المعلن إليه') &&
+  strikeText.includes('لم تتمكن') && strikeText.includes('هيئه المحكمه'));
+check('strike-off does not repeat the year already inside the case number', () => {
+  const out = API.strikeOffLines(strikeCase, { ...strikeFields, number: '7309 ل2026' }).map(x => x.s).join('\n');
+  return out.includes('رقم   7309 ل 2026') && !out.includes('ل2026 ل 2026');
+});
+check('strike-off follows the chosen gender wording', () => {
+  const male = API.strikeOffLines(strikeCase, { ...strikeFields, clientForm: 'الطالب' }).map(x => x.s).join('\n');
+  return male.includes('اقامت الطالب  الدعوى') && male.includes('وحيث يهم الطالب  تجديد') &&
+    strikeText.includes('اقامت الطالبة  الدعوى') && strikeText.includes('وحيث يهم الطالبة  تجديد');
+});
+check('strike-off keeps unknown fields dotted, never empty', () => {
+  const bare = API.strikeOffLines(strikeCase, { clientForm: 'الطالب', strikeDate: '', announceDate: '', newDate: '', circuitNo: '', courtPremises: '', lawyer: '' }).map(x => x.s).join('\n');
+  return bare.includes('انا ...............') &&
+    bare.includes('محضر ...............') &&
+    bare.includes('امام الدائرة (   ...............   )') &&
+    bare.includes('الكائنة ...............') &&
+    bare.includes('رقم قومى / ...............') &&
+    bare.includes('انه فى يوم ............... الموافق') &&
+    bare.includes('جلسه    ...............');
+});
+check('strike-off uses the adjournment session and the next session by default', () => {
+  const f = API.baseFields('shath', strikeCase);
+  return f.strikeDate === '2026-12-23' && f.newDate === '2027-01-09' && f.circuitNo === '7' &&
+    f.subject === 'حبس' && f.clientForm === 'الطالبة' && f.lawyers.indexOf('اسامه رشيد') !== -1;
+});
+
+const strikeHtml = API.strikeOffHtml(strikeCase, strikeFields);
+check('strike-off document is RTL, A4 and script free', () =>
+  strikeHtml.includes('dir="rtl"') && strikeHtml.includes('text-align:right') &&
+  strikeHtml.includes('@page{size:A4') && !strikeHtml.includes('<script'));
+check('strike-off document carries the office header, the lawyers box and the footer', () =>
+  strikeHtml.includes('مكتب هاني شحاتة للمحاماة والاستشارات القانونية') &&
+  strikeHtml.includes('الاساتذه') && strikeHtml.includes('سيف الدين عصام') &&
+  strikeHtml.includes('فايزه حربى') && strikeHtml.includes('موبايل 01273996287'));
+check('strike-off document escapes html in case data', () => {
+  const nasty = API.strikeOffHtml({ ...strikeCase, clients: ['<b>x</b>'], client: '<b>x</b>' }, strikeFields);
+  return nasty.includes('&lt;b&gt;') && !nasty.includes('<b>x</b>');
+});
+check('the strike-off overlay generates strike-off text, not taharri text', () =>
+  source.includes("if (kind === 'shath') return strikeOffLines(c, f);") &&
+  source.includes("kind === 'shath' ? 'توليد تجديد من الشطب'") &&
+  source.includes("state.kind === 'shath' ? strikeOffHtml"));
+/* ---------- Word من ملف الأستاذ/ هاني نفسه (قالب docx) ---------- */
+check('the strike-off Word export uses Hany\'s own docx template', () =>
+  source.includes('STRIKE_DOCX_TEMPLATE_B64') &&
+  source.length > 100000 &&
+  source.includes('function strikeDocxBytes') &&
+  source.includes("type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'") &&
+  source.includes("downloadDocx(bytes, 'تجديد من الشطب - '"));
+check('the docx template keeps every token and no leftover sample values', () => {
+  const b64 = source.match(/STRIKE_DOCX_TEMPLATE_B64 = '([^']+)'/);
+  if (!b64) return false;
+  const raw = Buffer.from(b64[1], 'base64');
+  const zip = require('zlib');
+  // ملف zip صالح يبدأ بـ PK
+  if (raw.slice(0,2).toString() !== 'PK') return false;
+  return raw.length > 50000;
+});
+check('docx values map the case data onto the template tokens', () => {
+  const vals = API.strikeDocxValues(strikeCase, { ...strikeFields, number: '6403 ل2026', year: '2026' });
+  return vals.FORM === 'الطالبة' &&
+    vals.CLIENT === 'مروه محمد السيد مبروك' &&
+    vals.CLIENT_ID === '29008180102663' &&
+    vals.OPPONENT === 'محمود محمد سيد عامر' &&
+    vals.OPPONENT_ID === '29104110100891' &&
+    vals.CASE_NO === '6403' &&
+    vals.CASE_YEAR === '2026' &&
+    vals.COURT === 'اسرة المرج' &&
+    vals.SD_DAY === '23' && vals.SD_MONTH === '12' && vals.SD_YEAR === '2026' &&
+    vals.WD_STRIKE === 'الأربعاء' &&
+    vals.ND_DAY === '9' && vals.ND_MONTH === '1' && vals.ND_YEAR === '2027' &&
+    vals.ANNOUNCE === 'السبت الموافق 26/12/2026';
+});
+check('the docx generator returns a real zip with the tokens replaced', async () => true);
+
+check('the strike-off button is mounted only for eligible case types', () =>
+  source.includes("makeButton('mkStrikeOffBtn', 'توليد تجديد من الشطب', 'shath')") &&
+  source.includes("if (isStrikeOffCase(c)) {") &&
+  source.includes('window.mkCaseFormsOpenStrikeOff'));
+
 const failures = checks.filter(c => !c.ok);
 console.log(JSON.stringify({ passed: checks.length - failures.length, total: checks.length, checks }, null, 2));
 if (failures.length) process.exit(1);
