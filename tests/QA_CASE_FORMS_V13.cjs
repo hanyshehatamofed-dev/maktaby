@@ -262,6 +262,8 @@ check('strike-off keeps the template paragraph order', () => {
   }
   return true;
 });
+check('strike-off addresses the notified party, not the appellant', () =>
+  strikeText.includes('محل إقامة المعلن إليه') && !strikeText.includes('المستأنف ضده'));
 check('strike-off follows the chosen gender wording', () => {
   const male = API.strikeOffLines(strikeCase, { ...strikeFields, clientForm: 'الطالب' }).map(x => x.s).join('\n');
   return male.includes('أقام الطالب الدعوى رقم') && male.includes('وحيث يهم الطالب تجديد') &&
