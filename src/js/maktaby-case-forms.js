@@ -569,7 +569,7 @@
   }
 
   function overlayHtml(kind, c, f) {
-    var title = kind === 're' ? 'توليد إعادة إعلان' : 'توليد تحرى (دعوى أسرة)';
+    var title = kind === 're' ? 'توليد إعادة إعلان' : (kind === 'shath' ? 'توليد تجديد من الشطب' : 'توليد تحرى (دعوى أسرة)');
     var sub = escA(clientsText(c) || '—') + ' · ' + escA(str(c.number) || 'بدون رقم دعوى') + ' · ' + escA(str(c.court) || '');
     return '<div class="mkcf-card" role="dialog" aria-modal="true" aria-label="' + escA(title) + '">' +
       '<div class="mkcf-head"><h3>' + escA(title) + '</h3><button type="button" class="mkcf-x" data-mkcf-close="1" aria-label="إغلاق">×</button></div>' +
@@ -631,7 +631,9 @@
   }
 
   function generatedFor(kind, c, f) {
-    return kind === 're' ? reAnnounceLines(c, f) : taharriLines(c, f);
+    if (kind === 're') return reAnnounceLines(c, f);
+    if (kind === 'shath') return strikeOffLines(c, f);
+    return taharriLines(c, f);
   }
 
   function refreshDateHints() {
