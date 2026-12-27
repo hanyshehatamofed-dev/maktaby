@@ -321,12 +321,12 @@
     out.push({ r: 'c', s: 'وأعلنته بالآتى:' });
     out.push({
       r: 't',
-      s: 'أقام' + (fem ? 'ت' : '') + ' ' + form + ' الدعوى رقم ' + v(f.number) + ' لسنة ' + v(f.year) +
+      s: 'أقام' + (fem ? 'ت' : '') + ' ' + form + ' الدعوى رقم ' + v(str(f.number).replace(/\s*ل\s*\d{4}\s*$/, '')) + ' لسنة ' + v(f.year) +
         ' — ' + (str(f.court) || DOTS) + (str(f.caseType) && norm(f.court).indexOf(norm(f.caseType)) === -1 ? ' ' + str(f.caseType) : '') +
         ' وتحدد لنظرها يوم ' + (str(f.strikeDate) ? (weekdayAr(toISO(f.strikeDate)) || DOTS) : DOTS) +
         ' جلسة ' + (str(f.strikeDate) ? dmy(f.strikeDate) : DOTS)
     });
-    out.push({ r: 't', s: 'ولظروف قهرية لم تتمكن ' + form + ' أو وكيل' + (fem ? 'ها' : 'ه') + ' من الحضور فقررت هيئة المحكمة شطب الدعوى' });
+    out.push({ r: 't', s: 'ولظروف قهرية لم ' + (fem ? 'تتمكن ' : 'يتمكن ') + form + ' أو وكيل' + (fem ? 'ها' : 'ه') + ' من الحضور فقررت هيئة المحكمة شطب الدعوى' });
     out.push({ r: 't', s: 'وحيث يهم ' + form + ' تجديد الدعوى من الشطب' });
     out.push({ r: 'c', s: 'بناءً عليه' });
     out.push({
