@@ -278,8 +278,9 @@
 
   /* ---------- تمييز الدعاوى التي يصح فيها التجديد من الشطب ---------- */
 
-  // التجديد من الشطب: مدني / استئناف / أسرة / عمال. الجنح (وما يلتبس بها) مستثناة.
-  var STRIKE_TYPES = ['مدني', 'استئناف', 'أسرة', 'عمال'];
+  // التجديد من الشطب لكل الدعاوى ما عدا الجنح (جنح / جنايات / مخالفات)،
+  // لأن أنواع الدعاوى في المكتب تُكتب أحيانًا نصًّا حرًّا (تعويض، طرد، قسمة مال شائع…)
+  // وقائمة بيضاء بالأنواع الأربعة كانت ستخفي الزرار عن نصف الدعاوى المدنية.
   var CRIMINAL_MARKERS = ['جنح', 'جناي', 'جنحة', 'مخالفات'];
   function isStrikeOffCase(c) {
     if (!c) return false;
@@ -289,10 +290,7 @@
     for (var k = 0; k < CRIMINAL_MARKERS.length; k++) {
       if (hay.indexOf(norm(CRIMINAL_MARKERS[k])) !== -1) return false;
     }
-    for (var j = 0; j < STRIKE_TYPES.length; j++) {
-      if (hay.indexOf(norm(STRIKE_TYPES[j])) !== -1) return true;
-    }
-    return false;
+    return true;
   }
 
   // صيغة الموكل: «الطالب» أو «الطالبة» — يختارها المستخدم وقت التوليد.
@@ -730,7 +728,7 @@
     if (!c) return;
     if (!canUse()) { alert('توليد النماذج من الجلسة متاح للمدير ومديرة المكتب فقط.'); return; }
     if (kind === 'taharri' && !isFamilyCase(c)) { alert('طلب التحرى متاح في دعاوى الأسرة فقط.'); return; }
-    if (kind === 'shath' && !isStrikeOffCase(c)) { alert('تجديد الدعوى من الشطب متاح في دعاوى: مدني، استئناف، أسرة، عمال.'); return; }
+    if (kind === 'shath' && !isStrikeOffCase(c)) { alert('تجديد الدعوى من الشطب غير متاح في دعاوى الجنح.'); return; }
     close();
     state.kind = kind;
     state.index = Number(index);
