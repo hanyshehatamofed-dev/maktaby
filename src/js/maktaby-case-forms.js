@@ -431,7 +431,9 @@
     var inner = headHtml(logo, 'إعلان بتجديد الدعوى من الشطب') +
       '<table class="hd"><tr><td class="topic">' + topic + '</td><td class="lawyers">' + lawyersCell + '</td></tr></table>' +
       paragraphsHtml(lines, roles) +
-      '<div class="foot">' + escA(str(f.footerAddress) || STRIKE_FOOTER_DEFAULT) + '</div>';
+      '<div class="foot">' + escA(str(f.footerAddress) || STRIKE_FOOTER_DEFAULT) + '</div>' +
+      '<style>.top img{height:14mm}.hd{margin:0 0 5mm}.hd td{font-size:10.5pt;padding:2mm 2.5mm}' +
+      'body{font-size:11.5pt;line-height:1.65}p{margin:0 0 1.6mm}.foot{margin-top:6mm;font-size:10.5pt}</style>';
     return wrapDoc('تجديد من الشطب — ' + (str(f.number) || 'بدون رقم دعوى'), inner);
   }
 
