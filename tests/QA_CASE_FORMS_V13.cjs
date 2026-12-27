@@ -262,6 +262,14 @@ check('strike-off keeps the template paragraph order', () => {
   }
   return true;
 });
+check('strike-off does not repeat the year already inside the case number', () => {
+  const out = API.strikeOffLines(strikeCase, { ...strikeFields, number: '7309 ل2026' }).map(x => x.s).join('\n');
+  return out.includes('الدعوى رقم 7309 لسنة 2026') && !out.includes('ل2026 لسنة');
+});
+check('strike-off conjugates the absence line for the chosen gender', () => {
+  const male = API.strikeOffLines(strikeCase, { ...strikeFields, clientForm: 'الطالب' }).map(x => x.s).join('\n');
+  return male.includes('لم يتمكن الطالب أو وكيله') && strikeText.includes('لم تتمكن الطالبة أو وكيلها');
+});
 check('strike-off addresses the notified party, not the appellant', () =>
   strikeText.includes('محل إقامة المعلن إليه') && !strikeText.includes('المستأنف ضده'));
 check('strike-off follows the chosen gender wording', () => {
