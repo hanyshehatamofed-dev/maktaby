@@ -43,75 +43,159 @@
   else boot();
 })();
 
-/* MAKTABY — إصلاح زرار «✔ تم» في بانل «📌 مهامي» و«بدون مسؤول».
-   المشكلة: ticks() في maktaby-office-extras.js بيزيّن أول جدول بس، وبيشترط مهمة واحدة مطابقة بالنص الحرفي.
-   الموديول ده مستقل: بيشتغل على كل جداول البانل، وبيحط الزرار جوه آخر خلية (مش عمود جديد)،
-   وبيغطي صفوف الإعلانات عبر markAnnouncementReceived. لا يغيّر أي بيانات بنفسه. */
+/* MAKTABY — زرار «✔ تم» في بانل «📌 مهامي» و«بدون مسؤول» (نسخة ٢).
+   المشكلة اللي كانت: الربط بين الصف والمهمة كان بالنص + التاريخ بس، وأول مهمة مطابقة هي اللي بتتنهي.
+   لما يكون فيه أكتر من مهمة بنفس النص ونفس التاريخ (مهام مولّدة لكل قضية)، الضغط على صف كان بينهي
+   مهمة صف تاني — والصف اللي اتضغط عليه يفضل موجود، فالمستخدم يحس إن «تم» مش شغالة.
+   دلوقتي: الربط بيستخدم العميل والمحكمة كمان، والتنفيذ بالهوية (_id) وقت الضغط، والزر في خلية مستقلة
+   مش جوه خلية التاريخ، وفيه رسالة واضحة لو الخطوات اتلغت أو الإنهاء محتاج اعتماد. */
 (function(){
-  if(window.__mkTaskTicksAllV1)return;
-  window.__mkTaskTicksAllV1=true;
+  if(window.__mkTaskTicksV2)return;
+  window.__mkTaskTicksV2=true;
   var norm=function(s){return String(s==null?'':s).replace(/[\u2026]|\.{2,}/g,' ').replace(/\s+/g,' ').trim();};
   var d10=function(s){return String(s||'').slice(0,10);};
   var isDone=function(s){try{return typeof taskStatusIsCompletedV10==='function'?taskStatusIsCompletedV10(s):['تم التنفيذ','منتهي','منفذ','completed','done'].indexOf(String(s||''))>=0;}catch(e){return false;}};
   var mgr=function(){try{return canManageOffice();}catch(e){return false;}};
   var limited=function(){try{return typeof isLimitedStaff==='function'&&isLimitedStaff();}catch(e){return false;}};
-  var todayStr=function(){try{return typeof today==='function'?today():new Date().toISOString().slice(0,10);}catch(e){return new Date().toISOString().slice(0,10);}};
+  var HDR={date:'الاستحقاق',task:'المهمة',client:'الموكل',court:'المحكمة',status:'الحالة'};
+
+  function headerMap(table){
+    var map={};var hr=table.querySelector('thead tr');if(!hr)return null;
+    var ths=hr.children;
+    for(var i=0;i<ths.length;i++){
+      var t=norm(ths[i].textContent);
+      for(var k in HDR){if(HDR[k]===t)map[k]=i;}
+    }
+    return (map.date!=null&&map.task!=null)?map:null;
+  }
+
+  /* يحوّل صف الجدول إلى مهمة محددة. دالة نقية عشان تتفحص في الاختبارات. */
+  function resolveRow(row,map,tasksList,generatedList){
+    if(!row||!map)return null;
+    var c=row.children;if(!c)return null;
+    var date=norm((c[map.date]||{}).textContent);
+    var name=norm((c[map.task]||{}).textContent);
+    if(!date||!name)return null;
+    var client=map.client!=null?norm((c[map.client]||{}).textContent):'';
+    var court=map.court!=null?norm((c[map.court]||{}).textContent):'';
+    if(client==='—')client='';
+    if(court==='—')court='';
+    var cands=[];
+    (tasksList||[]).forEach(function(t,i){
+      if(!t||isDone(t.status))return;
+      if(d10(t.date)!==date)return;
+      var tn=norm(t.task);
+      if(!tn)return;
+      var exact=tn===name;
+      if(!exact&&tn.indexOf(name)!==0&&name.indexOf(tn)!==0)return;
+      var tc=norm(t.client),tr=norm(t.court);
+      if(client&&tc&&tc!==client)return;
+      if(court&&tr&&tr!==court)return;
+      cands.push({index:i,exact:exact,id:String(t._id||t.id||'')});
+    });
+    if(cands.length){
+      var exacts=cands.filter(function(x){return x.exact;});
+      var pick=(exacts.length?exacts:cands)[0];
+      return {kind:'task',index:pick.index,id:pick.id};
+    }
+    var annIndex=null;
+    (generatedList||[]).forEach(function(x){
+      if(annIndex!=null||!x)return;
+      if(!Number.isInteger(x.annIndex))return;
+      if(d10(x.date)!==date)return;
+      if(norm(x.task)!==name)return;
+      if(client&&x.client&&norm(x.client)!==client)return;
+      annIndex=x.annIndex;
+    });
+    if(annIndex!=null)return {kind:'announcement',index:annIndex,id:''};
+    return null;
+  }
+  window.mkTickResolveRow=resolveRow;
+
+  var toastTimer=null;
+  function toast(msg){
+    try{
+      var el=document.getElementById('mkTickToast');
+      if(!el){el=document.createElement('div');el.id='mkTickToast';el.dir='rtl';document.body.appendChild(el);}
+      el.style.cssText='position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:2147483000;background:#14283f;color:#fff;border-radius:12px;padding:10px 16px;font-family:Tahoma,Arial,sans-serif;font-size:13px;box-shadow:0 8px 26px #0005;max-width:92vw;text-align:center';
+      el.textContent=msg;
+      clearTimeout(toastTimer);
+      toastTimer=setTimeout(function(){try{el.remove();}catch(e){}},4500);
+    }catch(e){}
+  }
+
+  function run(row,res){
+    if(!res)return;
+    if(res.kind==='announcement'){
+      if(typeof markAnnouncementReceived==='function')markAnnouncementReceived(res.index);
+      else toast('تسجيل استلام الإعلان غير متاح لحسابك.');
+      return;
+    }
+    var idx=res.index;
+    if(res.id){
+      var byId=-1;
+      (db.tasks||[]).forEach(function(t,i){if(t&&String(t._id||t.id||'')===res.id)byId=i;});
+      if(byId>=0)idx=byId;
+    }
+    var task=(db.tasks||[])[idx];
+    if(!task){toast('المهمة لم تعد موجودة في القائمة — حدّث الصفحة.');return;}
+    if(isDone(task.status)){toast('المهمة منتهية بالفعل.');return;}
+    var beforeStatus=String(task.status||'');
+    var canAdmin=mgr();
+    if(canAdmin&&typeof completeAdminTaskV745==='function'){
+      completeAdminTaskV745(idx);
+    }else if(typeof requestTaskCompletionV104==='function'&&limited()){
+      requestTaskCompletionV104(idx);
+      toast('تم إرسال طلب إنهاء المهمة — بانتظار اعتماد الإدارة.');
+      return;
+    }else{
+      toast('إنهاء المهمة متاح للمدير أو لصاحب صلاحية الإداري.');
+      return;
+    }
+    setTimeout(function(){
+      var after=(db.tasks||[])[idx];
+      if(after&&String(after.status||'')===beforeStatus&&!isDone(after.status)){
+        toast('المهمة لسه مفتوحة: لازم تكمل خطوات الحفظ (اسم المنفّذ وبيان الإنجاز).');
+      }else{
+        decorate();
+      }
+    },700);
+  }
 
   function decorate(){
     try{
       var box=document.getElementById('mkMine');
       if(!box||(!mgr()&&!limited()))return;
-      var t0=todayStr();
+      /* شيل أي زرار «تم» قديم (من ticks() القديمة في office-extras) عشان يبقى زرار واحد لكل صف */
+      var stale=box.querySelectorAll('button');
+      for(var si=0;si<stale.length;si++){
+        var sb=stale[si];
+        if(sb.getAttribute('data-mkTickV2'))continue;
+        if(String(sb.textContent||'').replace(/\s+/g,' ').trim()!=='✔ تم')continue;
+        try{sb.remove();}catch(e){}
+      }
       var tables=box.querySelectorAll('table');
+      var generated=[];try{generated=(typeof tasks==='function')?tasks():[];}catch(e){generated=[];}
       for(var ti=0;ti<tables.length;ti++){
+        var map=headerMap(tables[ti]);if(!map)continue;
         var rows=tables[ti].querySelectorAll('tbody tr');
         for(var ri=0;ri<rows.length;ri++){
           var tr=rows[ri];
           if(tr.getAttribute('data-mkTickAll'))continue;
-          var c=tr.children;
-          if(!c||c.length<2)continue;
+          if(tr.querySelector('[data-mkTickBtn]')){tr.setAttribute('data-mkTickAll','1');continue;}
+          var res=resolveRow(tr,map,db.tasks,generated);
           tr.setAttribute('data-mkTickAll','1');
-          var date=norm(c[0].textContent),name=norm(c[1].textContent);
-          if(date&&date<t0)tr.style.background='#fff3f1';
-          var idxs=[];
-          try{
-            (db.tasks||[]).forEach(function(t,i){
-              if(!t||isDone(t.status))return;
-              if(d10(t.date)!==date)return;
-              var tn=norm(t.task);
-              if(!tn||!name)return;
-              if(tn===name)idxs.unshift(i);
-              else if(tn.indexOf(name)===0||name.indexOf(tn)===0)idxs.push(i);
-            });
-          }catch(e){}
-          var act=null;
-          if(idxs.length){
-            var i=idxs[0];
-            act=function(){try{if(mgr()&&typeof completeAdminTaskV745==='function')completeAdminTaskV745(i);else if(typeof requestTaskCompletionV104==='function')requestTaskCompletionV104(i);}catch(e){console.warn('[MAKTABY tick]',e);}};
-          }else{
-            var annIdx=null;
-            try{
-              var list=(typeof tasks==='function')?tasks():[];
-              (list||[]).forEach(function(x){
-                if(annIdx!=null)return;
-                if(x&&Number.isInteger(x.annIndex)&&d10(x.date)===date&&norm(x.task)===name)annIdx=x.annIndex;
-              });
-            }catch(e){}
-            if(annIdx!=null&&typeof markAnnouncementReceived==='function'){
-              act=function(){try{markAnnouncementReceived(annIdx);}catch(e){console.warn('[MAKTABY tick ann]',e);}};
-            }
-          }
-          if(!act)continue;
-          var cell=c[0];
-          if(!cell)continue;
+          if(!res)continue;
+          var cell=document.createElement('td');
           cell.style.whiteSpace='nowrap';
-          if(cell.querySelector('[data-mkTickBtn]'))continue;
           var b=document.createElement('button');
           b.type='button';b.className='btn goldbtn';b.textContent='✔ تم';
           b.setAttribute('data-mkTickBtn','1');
-          b.style.display='block';b.style.marginTop='3px';b.style.padding='1px 6px';b.style.fontSize='11px';b.style.lineHeight='1.5';b.style.whiteSpace='nowrap';
-          b.onclick=act;
+          b.setAttribute('data-mkTickV2','1');
+          b.style.cssText='padding:2px 8px;font-size:11px;line-height:1.6;white-space:nowrap';
+          b.onclick=function(r){return function(ev){try{ev.preventDefault();ev.stopPropagation();}catch(e){}run(null,r);};}(res);
           cell.appendChild(b);
+          tr.appendChild(cell);
         }
       }
     }catch(e){}
