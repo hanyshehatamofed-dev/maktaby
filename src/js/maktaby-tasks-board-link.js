@@ -186,16 +186,20 @@
           var res=resolveRow(tr,map,db.tasks,generated);
           tr.setAttribute('data-mkTickAll','1');
           if(!res)continue;
-          var cell=document.createElement('td');
-          cell.style.whiteSpace='nowrap';
+          /* الزرار بيتحط جوه خلية «الحالة» (آخر عمود ظاهر) عشان يفضل ظاهر من غير سكرول أفقي،
+             ومن غير ما يلمس خلية التاريخ اللي بيتم الربط بيها. */
+          var cell=null;
+          if(map.status!=null&&tr.children[map.status])cell=tr.children[map.status];
+          if(cell){cell.style.whiteSpace='nowrap';}
+          else{cell=document.createElement('td');cell.style.whiteSpace='nowrap';}
           var b=document.createElement('button');
           b.type='button';b.className='btn goldbtn';b.textContent='✔ تم';
           b.setAttribute('data-mkTickBtn','1');
           b.setAttribute('data-mkTickV2','1');
-          b.style.cssText='padding:2px 8px;font-size:11px;line-height:1.6;white-space:nowrap';
+          b.style.cssText='padding:2px 8px;font-size:11px;line-height:1.6;white-space:nowrap;margin-inline-start:6px';
           b.onclick=function(r){return function(ev){try{ev.preventDefault();ev.stopPropagation();}catch(e){}run(null,r);};}(res);
-          cell.appendChild(b);
-          tr.appendChild(cell);
+          if(cell.tagName==='TD'&&cell.parentNode===tr){cell.appendChild(b);}
+          else{cell.appendChild(b);}
         }
       }
     }catch(e){}
