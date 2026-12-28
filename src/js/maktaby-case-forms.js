@@ -217,9 +217,42 @@
       next[k] = cur[k];
       if (patch[k] != null && str(patch[k]) !== cur[k]) { next[k] = str(patch[k]); changed = true; }
     });
-    if (!changed) return;
+    if (!changed) return false;
     c.mkForms = next;
     try { if (typeof save === 'function') { var r = save(); if (r && r.catch) r.catch(function () {}); } } catch (e) {}
+    return true;
+  }
+
+  /* الحفظ في سجل القضية لا يحدث إلا بزر «حفظ» داخل النموذج. */
+  function defaultsFor(kind, f) {
+    if (kind === 're') return { officeChoice: f.officeChoice, lawyers: f.lawyers };
+    if (kind === 'shath') return { officeChoice: f.officeChoice, lawyers: f.lawyers, bailiffName: f.bailiffName, bailiffOffice: f.bailiffOffice, officeAddress: f.officeAddress, footerAddress: f.footerAddress };
+    return { prosecution: f.prosecution, station: f.station };
+  }
+
+  function persistCase(kind, index, f) {
+    var changed = false;
+    if (kind === 're') {
+      changed = persistExtra(index, {
+        clientAddress: f.clientAddress,
+        oppAddress: f.oppAddress,
+        mobiles: f.mobiles,
+        courtPremises: f.courtPremises
+      }) === true;
+    } else if (kind === 'shath') {
+      changed = persistExtra(index, {
+        clientAddress: f.clientAddress,
+        clientNationalId: f.clientNationalId,
+        oppAddress: f.oppAddress,
+        oppNationalIds: f.oppNationalIds,
+        circuitNo: f.circuitNo,
+        courtPremises: f.courtPremises
+      }) === true;
+    } else {
+      changed = persistExtra(index, { oppAddress: f.oppAddress }) === true;
+    }
+    writeDefaults(defaultsFor(kind, f));
+    return changed;
   }
 
   /* ---------- نص «إعادة إعلان» ---------- */
@@ -567,6 +600,92 @@
     });
   }
 
+  /* ---------- قالب موحّد لكل النماذج ----------
+     كل المولّدات بتطلع بنفس ترويسة ملف الأستاذ/ هاني (اللوجو + بوكس الأساتذه + الإطار + الفوتر)
+     ونفس الخط والمقاسات، والاختلاف في نصوص النموذج بس. */
+  function templateParts() {
+    var bin = atob(STRIKE_DOCX_TEMPLATE_B64), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return readZipV1(bytes);
+  }
+
+  function xmlEsc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function docParagraph(text, opts) {
+    opts = opts || {};
+    var sz = opts.sz || 28;
+    var jc = opts.jc || 'both';
+    var bold = opts.b ? '<w:b/><w:bCs/>' : '';
+    var rPr = '<w:rPr>' + bold + '<w:rtl/><w:sz w:val="' + sz + '"/><w:szCs w:val="' + sz + '"/>' + '</w:rPr>';
+    var body = text == null || text === '' ? '' : '<w:r>' + rPr + '<w:t xml:space="preserve">' + xmlEsc(text) + '</w:t></w:r>';
+    return '<w:p><w:pPr><w:bidi/><w:spacing w:after="0"/><w:jc w:val="' + jc + '"/>' + rPr + '</w:pPr>' + body + '</w:p>';
+  }
+
+  var ROLE_STYLE = {
+    t: { jc: 'both' },
+    c: { jc: 'center', b: true },
+    rb: { jc: 'right', b: true },
+    rc: { jc: 'center' },
+    h: { jc: 'center', b: true, sz: 32 }
+  };
+
+  /* lines: [{r:'t'|'c'|'rb', s:'...'}] — نفس شكل مخرجات reAnnounceLines/taharriLines */
+  function formDocxBytes(lines, opts) {
+    opts = opts || {};
+    return templateParts().then(function (entries) {
+      var dec = new TextDecoder(), enc = new TextEncoder();
+      var docEntry = null, headerEntry = null, footerEntry = null;
+      entries.forEach(function (e) {
+        if (e.name === 'word/document.xml') docEntry = e;
+        if (e.name === 'word/header1.xml') headerEntry = e;
+        if (e.name === 'word/footer1.xml') footerEntry = e;
+      });
+      if (!docEntry) throw new Error('قالب النموذج غير مكتمل (document.xml).');
+      var docXml = dec.decode(docEntry.data);
+      var headEnd = docXml.indexOf('<w:body>');
+      var bodyEnd = docXml.lastIndexOf('</w:body>');
+      if (headEnd < 0 || bodyEnd < 0) throw new Error('قالب النموذج غير صالح.');
+      var head = docXml.slice(0, headEnd + '<w:body>'.length);
+      var bodyXml = docXml.slice(headEnd + '<w:body>'.length, bodyEnd);
+      var sect = bodyXml.slice(bodyXml.indexOf('<w:sectPr'));
+      /* أول فقرة في الملف هي اللي شايلة بوكس «الاساتذه» — بنقصّها بعدّ الأقواس
+         (جواها فقرات متداخلة جوه الـtextbox، فمينفعش نقصّ عند أول </w:p>). */
+      var boxPara = '';
+      var bStart = bodyXml.indexOf('<w:p ');
+      if (bStart > -1) {
+        var depth = 0, scan = bStart;
+        var re = /<w:p\s|<\/w:p>/g;
+        re.lastIndex = bStart;
+        var m;
+        while ((m = re.exec(bodyXml))) {
+          if (m[0] === '</w:p>') { depth--; if (depth === 0) { boxPara = bodyXml.slice(bStart, m.index + '</w:p>'.length); break; } }
+          else depth++;
+        }
+      }
+      var out = [];
+      if (boxPara) out.push(boxPara);
+      (opts.title ? String(opts.title).split('\n') : []).forEach(function (line) {
+        out.push(docParagraph(line, { jc: 'center', b: true, sz: 32 }));
+      });
+      (lines || []).forEach(function (ln) {
+        var text, st;
+        if (typeof ln === 'string') {
+          text = ln;
+          st = /^\s*بناءً? عليه\s*$/.test(text) || /^\s*وأعلنت/.test(text) ? ROLE_STYLE.c : ROLE_STYLE.t;
+        } else {
+          st = ROLE_STYLE[ln && ln.r] || ROLE_STYLE.t;
+          text = ln && ln.s;
+        }
+        out.push(docParagraph(text, st));
+      });
+      var newDoc = head + out.join('') + sect + '</w:body></w:document>';
+      docEntry.data = enc.encode(newDoc);
+      return writeZipV1(entries);
+    });
+  }
+
   function downloadDocx(bytes, name) {
     var blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
     var url = URL.createObjectURL(blob);
@@ -721,10 +840,11 @@
       '<div class="mkcf-grid">' + fieldsHtml(kind, f) + '</div>' +
       '<div class="mkcf-text"><div class="mkcf-text-head"><b>نص المستند (قابل للتعديل قبل الطباعة)</b><button type="button" class="mkcf-regen" data-mkcf-regen="1">↻ توليد النص من البيانات</button></div>' +
       '<textarea id="mkcfBody" rows="16" spellcheck="true"></textarea></div>' +
-      '<div class="mkcf-note">التواريخ تُكتب وتُطبع بصيغة يوم/شهر/سنة. الحقول غير المسجلة تظهر في المستند كأقواس منقّطة، وخانات المحضر تبقى فارغة دائمًا. العنوان ورقم الموبايل ومقر المحكمة تُحفظ مع القضية بعد التوليد، والترويسة تُحفظ على هذا الجهاز.</div>' +
+      '<div class="mkcf-note">التواريخ تُكتب وتُطبع بصيغة يوم/شهر/سنة. الحقول غير المسجلة تظهر في المستند كأقواس منقّطة، وخانات المحضر تبقى فارغة دائمًا. الطباعة والتصدير لا يغيّران بيانات القضية: لو عايز تحفظ العنوان ورقم الموبايل ومقر المحكمة مع القضية اضغط «حفظ البيانات مع القضية»، والترويسة تُحفظ على هذا الجهاز.</div>' +
       '<div class="mkcf-foot">' +
       '<button type="button" class="mkcf-primary" data-mkcf-print="1">طباعة / PDF</button>' +
       '<button type="button" class="mkcf-second" data-mkcf-word="1">تصدير Word</button>' +
+      '<button type="button" class="mkcf-save" data-mkcf-save="1">حفظ البيانات مع القضية</button>' +
       '<button type="button" class="mkcf-plain" data-mkcf-close="1">إلغاء</button>' +
       '</div></div>';
   }
@@ -755,6 +875,8 @@
       '#' + OVERLAY_ID + ' .mkcf-primary{background:#123b63;color:#fff}' +
       '#' + OVERLAY_ID + ' .mkcf-second{background:#fff;border-color:#c9a15a;color:#8a6a2a}' +
       '#' + OVERLAY_ID + ' .mkcf-plain{background:#fff;border-color:#d8e1eb;color:#3c5169}' +
+      '#' + OVERLAY_ID + ' .mkcf-save{background:#e8f4ec;border-color:#2f7d55;color:#1f6b45}' +
+      '#' + OVERLAY_ID + ' .mkcf-note.ok{color:#1f6b45;font-weight:700}' +
       '@media(max-width:640px){#' + OVERLAY_ID + ' .mkcf-grid{grid-template-columns:1fr}}' +
       '</style>';
   }
@@ -778,6 +900,15 @@
     if (kind === 're') return reAnnounceLines(c, f);
     if (kind === 'shath') return strikeOffLines(c, f);
     return taharriLines(c, f);
+  }
+
+  function noteResult(changed) {
+    var note = document.querySelector('#' + OVERLAY_ID + ' .mkcf-note');
+    if (!note) return;
+    note.textContent = changed
+      ? 'تم حفظ بيانات النموذج مع القضية.'
+      : 'لا يوجد تغيير جديد — البيانات المحفوظة مع القضية مطابقة لما في النموذج.';
+    note.className = 'mkcf-note ok';
   }
 
   function refreshDateHints() {
@@ -899,6 +1030,14 @@
     overlay.addEventListener('click', function (e) {
       if (e.target === overlay || e.target.closest('[data-mkcf-close]')) { close(); return; }
       if (e.target.closest('[data-mkcf-regen]')) { collect(); refreshBody(true); return; }
+      if (e.target.closest('[data-mkcf-save]')) {
+        collect();
+        var target = caseAt(state.index);
+        if (!target) { alert('تعذر قراءة بيانات القضية.'); return; }
+        var changed = persistCase(state.kind, state.index, state.fields);
+        noteResult(changed);
+        return;
+      }
       var printing = e.target.closest('[data-mkcf-print]');
       var wording = e.target.closest('[data-mkcf-word]');
       if (!printing && !wording) return;
@@ -918,29 +1057,16 @@
           alert('تعذر توليد ملف Word من القالب: ' + ((err && err.message) || err) + '\nاستخدم زر الطباعة/PDF في الوقت الحالي.');
         });
       }
-      else downloadWord(html, (state.kind === 're' ? 'إعادة إعلان - ' : 'تحرى - ') + (str(state.fields.number) || 'بدون رقم') + '.doc');
-      if (state.kind === 're') {
-        persistExtra(state.index, {
-          clientAddress: state.fields.clientAddress,
-          oppAddress: state.fields.oppAddress,
-          mobiles: state.fields.mobiles,
-          courtPremises: state.fields.courtPremises
+      else {
+        // نفس القالب الموحّد: ترويسة ملف الأستاذ/ هاني + اللوجو + بوكس الأساتذه + نفس الخط والمقاسات.
+        formDocxBytes(lines, { title: (state.kind === 're' ? 'إعادة إعلان' : 'تحرى') }).then(function (bytes) {
+          downloadDocx(bytes, (state.kind === 're' ? 'إعادة إعلان - ' : 'تحرى - ') + (str(state.fields.number) || 'بدون رقم') + '.docx');
+        }).catch(function (err) {
+          alert('تعذر توليد ملف Word: ' + ((err && err.message) || err) + '\nاستخدم زر الطباعة/PDF في الوقت الحالي.');
         });
-        writeDefaults({ officeChoice: state.fields.officeChoice, lawyers: state.fields.lawyers });
-      } else if (state.kind === 'shath') {
-        persistExtra(state.index, {
-          clientAddress: state.fields.clientAddress,
-          clientNationalId: state.fields.clientNationalId,
-          oppAddress: state.fields.oppAddress,
-          oppNationalIds: state.fields.oppNationalIds,
-          circuitNo: state.fields.circuitNo,
-          courtPremises: state.fields.courtPremises
-        });
-        writeDefaults({ officeChoice: state.fields.officeChoice, lawyers: state.fields.lawyers, bailiffName: state.fields.bailiffName, bailiffOffice: state.fields.bailiffOffice, officeAddress: state.fields.officeAddress, footerAddress: state.fields.footerAddress });
-      } else {
-        persistExtra(state.index, { oppAddress: state.fields.oppAddress });
-        writeDefaults({ prosecution: state.fields.prosecution, station: state.fields.station });
       }
+      // الطباعة/التصدير لا يكتبان في سجل القضية — الحفظ بزر «حفظ البيانات مع القضية» فقط.
+      writeDefaults(defaultsFor(state.kind, state.fields));
     });
     var first = overlay.querySelector('[data-mkf="client"], [data-mkf="prosecution"]');
     if (first) { try { first.focus(); } catch (e) {} }
@@ -1067,6 +1193,7 @@
       return taharriHtml(c, f, { logo: '' });
     },
     isStrikeOffCase: isStrikeOffCase,
+    formDocxBytes: function (lines, opts) { return formDocxBytes(lines, opts || {}); },
     strikeDocxValues: function (c, overrides) {
       var f = baseFields('shath', c);
       Object.keys(overrides || {}).forEach(function (k) { f[k] = overrides[k]; });
