@@ -255,6 +255,10 @@ const SAMPLE = [
     return ok === true;
   });
 
+  check('audit log labels a copy as نسخ and a reveal as كشف', () => {
+    return /g\.action === 'copy' \? 'نسخ' : 'كشف'/.test(source);
+  });
+
   check('reveal dialog offers copy-user, copy-pass and open-portal', () => {
     const src = source;
     return /data-copy-user/.test(src) && /data-copy-pass/.test(src) && /data-open-portal/.test(src) &&
