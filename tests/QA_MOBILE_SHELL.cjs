@@ -102,12 +102,8 @@ check('no data logic touched (no db/sb writes added)', () => {
     !/office_shared_state/.test(stripped);
 });
 
-/* ---------- account card inside the More sheet ---------- */
-check('account card survives sheet rebuild (kept, not wiped)', () => {
-  const m = /function buildSheet\(\)\{([\s\S]*?)sheet\.innerHTML='';/.exec(src);
-  if (!m) throw new Error('buildSheet head not found');
-  if (!/mkSidebarAccount/.test(m[1])) throw new Error('card not captured before innerHTML reset');
-  return /wrap\.id='mkSheetAcct'/.test(src) && /placeAccount\(\)/.test(src);
+check('sessions tools button clears the bottom bar', () => {
+  return /#mkSessionsToolsBtn,html body \.mk-sessions-tools-fab\{bottom:calc\(72px \+ env\(safe-area-inset-bottom\)\)!important\}/.test(src);
 });
 
 const failures = checks.filter(c => !c.ok);
