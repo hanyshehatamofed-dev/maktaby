@@ -11,7 +11,7 @@
  #mkBottomBar button.on i{color:#c9a227}
  #mkBottomBar button.on::before{content:"";position:absolute;top:0;right:14%;left:14%;height:3px;border-radius:0 0 3px 3px;background:#c9a227}
  #mkBottomBar button{position:relative}
- #mkTopBar{position:fixed;top:0;left:0;right:0;z-index:9400;display:none;align-items:center;gap:8px;direction:rtl;background:#14283f;color:#fff;padding:6px 10px;padding-top:calc(6px + env(safe-area-inset-top));box-shadow:0 2px 10px rgba(7,29,53,.25);transition:transform .22s ease;will-change:transform}
+ #mkTopBar{position:fixed;top:0;left:0;right:0;z-index:9600;display:none;align-items:center;gap:8px;direction:rtl;background:#14283f;color:#fff;padding:6px 10px;padding-top:calc(6px + env(safe-area-inset-top));box-shadow:0 2px 10px rgba(7,29,53,.25);transition:transform .22s ease;will-change:transform}
  #mkTopBar.hide{transform:translateY(-100%)}
  #mkTopBar img{height:26px;width:26px;border-radius:7px;background:#fff;object-fit:contain;flex:0 0 auto}
  #mkTopBar .mk-top-title{flex:1;min-width:0;text-align:center;font:700 14px Tahoma,Arial,sans-serif;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -53,6 +53,9 @@
   html body .footer-connection{bottom:calc(74px + env(safe-area-inset-bottom))!important}
   html body #mkFloatingNotifPanel{bottom:calc(124px + env(safe-area-inset-bottom))!important;max-height:58vh!important}
   html body #mkCourtFab{bottom:calc(72px + env(safe-area-inset-bottom))!important}
+  /* أي شريط/لوحة ثابتة فوق بتتحرك تحت الهيدر الرفيع بدل ما تغطيه */
+  html body #mkOverdueBar{top:calc(50px + env(safe-area-inset-top))!important;max-height:42vh;overflow:auto}
+  html body #mkFloatingNotifPanel{top:calc(50px + env(safe-area-inset-top))!important}
  }
  @media(min-width:761px){
   #mkTopBar{display:none!important}
