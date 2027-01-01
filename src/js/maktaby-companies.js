@@ -282,7 +282,7 @@
           var when = isNaN(d.getTime()) ? String(g.created_at || '') :
             (d.toLocaleDateString('ar-EG') + ' ' + d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }));
           return '<tr><td>' + X(when) + '</td><td>' + X(g.user_name || '—') + '</td><td>' + X(byId[String(g.company_id)] || '—') + '</td>' +
-            '<td>' + (g.ok ? 'كشف' : 'محاولة فاشلة') + '</td></tr>';
+            '<td>' + (!g.ok ? 'محاولة فاشلة' : (g.action === 'copy' ? 'نسخ' : 'كشف')) + '</td></tr>';
         }).join('') : '<tr><td colspan="4" style="text-align:center;color:#778">مفيش عمليات كشف لسه.</td></tr>';
         ov.innerHTML = '<div class="pagehead" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
           '<div style="flex:1"><h2 style="margin:0">سجل الكشف</h2><div class="sub">مين كشف باسورد أنهي شركة وامتى — آخر 100 عملية</div></div>' +
