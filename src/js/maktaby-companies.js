@@ -10,6 +10,9 @@
   window.__mkCompaniesV1 = true;
 
   var OV = 'mkCompaniesOverlay';
+  /* موقع مصلحة الضرائب المصرية — ثابت هنا في الكود، ومش بيتقرأ من أي بيانات،
+     عشان محدش يقدر يخلي الزرار يفتح موقع تصيّد. */
+  var TAX_PORTAL_URL = 'https://portal.eta.gov.eg/ar/home';
   var SESSION_KEY = { pass: null };
 
   function mgr() { try { return typeof canManageOffice === 'function' && canManageOffice(); } catch (e) { return false; } }
@@ -168,6 +171,7 @@
         '<td>' + X(c.username || '—') + '</td>' +
         '<td>' + (hasPass ? '<button type="button" class="btn light" data-reveal="' + X(r.id) + '">إظهار</button>' : '<span class="sub">—</span>') + '</td>' +
         '<td style="white-space:nowrap">' +
+        '<button type="button" class="btn light" data-portal="' + X(r.id) + '" title="افتح موقع مصلحة الضرائب في تاب جديد">موقع الضرائب ↗</button> ' +
         '<button type="button" class="btn light" data-edit="' + X(r.id) + '">تعديل</button> ' +
         '<button type="button" class="btn danger" data-del="' + X(r.id) + '">حذف</button>' +
         '</td>' +
@@ -255,6 +259,9 @@
     ov.querySelectorAll('[data-reveal]').forEach(function (b) {
       b.onclick = function () { reveal(b.getAttribute('data-reveal')); };
     });
+    ov.querySelectorAll('[data-portal]').forEach(function (b) {
+      b.onclick = function () { openTaxPortal(); };
+    });
   }
 
   /* ---------- سجل الكشف (أدمن بس) ---------- */
@@ -275,7 +282,7 @@
           var when = isNaN(d.getTime()) ? String(g.created_at || '') :
             (d.toLocaleDateString('ar-EG') + ' ' + d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }));
           return '<tr><td>' + X(when) + '</td><td>' + X(g.user_name || '—') + '</td><td>' + X(byId[String(g.company_id)] || '—') + '</td>' +
-            '<td>' + (g.ok ? 'كشف' : 'محاولة فاشلة') + '</td></tr>';
+            '<td>' + (!g.ok ? 'محاولة فاشلة' : (g.action === 'copy' ? 'نسخ' : 'كشف')) + '</td></tr>';
         }).join('') : '<tr><td colspan="4" style="text-align:center;color:#778">مفيش عمليات كشف لسه.</td></tr>';
         ov.innerHTML = '<div class="pagehead" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
           '<div style="flex:1"><h2 style="margin:0">سجل الكشف</h2><div class="sub">مين كشف باسورد أنهي شركة وامتى — آخر 100 عملية</div></div>' +
@@ -419,16 +426,42 @@
     });
   }
 
-  function logAccess(companyId, ok) {
+  function logAccess(companyId, ok, action) {
     try {
       client().from('company_credential_access_log').insert({
         company_id: companyId,
         user_id: (typeof currentUser !== 'undefined' && currentUser && currentUser.id) || null,
         user_name: (typeof currentUser !== 'undefined' && currentUser && (currentUser.name || currentUser.full_name || currentUser.email)) || 'غير معروف',
-        action: 'reveal',
+        action: action || 'reveal',
         ok: !!ok
       }).then(function (r) { if (r && r.error) console.warn('mk companies log', r.error.message); });
     } catch (e) { console.warn('mk companies log', e); }
+  }
+
+  function copyText(text) {
+    var done = function () { return Promise.resolve(true); };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(text).then(done).catch(function () { return legacyCopy(text); });
+      }
+    } catch (e) {}
+    return Promise.resolve(legacyCopy(text));
+  }
+  function legacyCopy(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', 'readonly');
+      ta.style.cssText = 'position:fixed;top:-1000px;opacity:0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (e) { return false; }
+  }
+  function openTaxPortal() {
+    try { window.open(TAX_PORTAL_URL, '_blank', 'noopener,noreferrer'); } catch (e) { console.warn('mk companies portal', e); }
   }
 
   function reveal(id) {
@@ -439,19 +472,43 @@
       if (!phrase) return;
       return decryptPass(phrase, cred.password_enc).then(function (plain) {
         logAccess(id, true);
-        var ov = shell('<div class="panel" style="max-width:520px;margin:40px auto;padding:18px">' +
+        var ov = shell('<div class="panel" style="max-width:560px;margin:40px auto;padding:18px">' +
           '<h3 style="margin:0 0 10px">بيانات الدخول</h3>' +
           '<div style="margin-bottom:8px"><b>اليوزر:</b> ' + X(cred.username || '—') + '</div>' +
           '<div style="display:flex;gap:8px;align-items:center"><b>الباسورد:</b>' +
           '<input data-plain readonly value="' + X(plain) + '" style="flex:1;padding:9px 10px;border:1px solid #d8e1eb;border-radius:9px">' +
-          '<button type="button" class="btn light" data-copy>نسخ</button></div>' +
-          '<div class="sub" style="margin-top:8px">الشاشة دي مقفولة بعد 30 ثانية.</div>' +
+          '</div>' +
+          '<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">' +
+          '<button type="button" class="btn light" data-copy-user>انسخ اليوزر</button>' +
+          '<button type="button" class="btn light" data-copy-pass>انسخ الباسورد</button>' +
+          '<button type="button" class="btn goldbtn" data-open-portal>افتح موقع الضرائب</button>' +
+          '</div>' +
+          '<div data-copied class="sub" style="margin-top:10px;display:none"></div>' +
+          '<div class="sub" style="margin-top:8px">الشاشة دي مقفولة بعد 30 ثانية. البرنامج بينسخ بس — مفيش أي بيانات بتتكتب في موقع الضرائب تلقائيًا.</div>' +
           '<div style="margin-top:12px"><button type="button" class="btn light" data-cancel>إغلاق</button></div></div>');
         var inp = ov.querySelector('[data-plain]');
+        var note = ov.querySelector('[data-copied]');
+        function say(msg, ok) {
+          if (!note) return;
+          note.textContent = msg;
+          note.style.display = 'block';
+          note.style.color = ok ? '#1b6e3c' : '#b3261e';
+          note.style.fontWeight = '700';
+        }
+        function copyField(kind, value) {
+          return copyText(String(value || '')).then(function (ok) {
+            logAccess(id, ok, 'copy');
+            if (ok) say('✔ اتنسخ ' + (kind === 'user' ? 'اليوزر' : 'الباسورد') + ' — الصقه في موقع الضرائب (Ctrl+V أو ضغطة طويلة).', true);
+            else say('تعذر النسخ — حدد النص وانسخه يدوي.', false);
+          });
+        }
+        var cu = ov.querySelector('[data-copy-user]');
+        var cp = ov.querySelector('[data-copy-pass]');
+        var op = ov.querySelector('[data-open-portal]');
+        if (cu) cu.onclick = function () { copyField('user', cred.username || ''); };
+        if (cp) cp.onclick = function () { copyField('pass', plain); };
+        if (op) op.onclick = openTaxPortal;
         if (inp) { try { inp.focus(); inp.select(); } catch (e) {} }
-        ov.querySelector('[data-copy]').onclick = function () {
-          try { inp.select(); document.execCommand('copy'); } catch (e) {}
-        };
         ov.querySelector('[data-cancel]').onclick = render;
         setTimeout(function () { var el = document.getElementById(OV); if (el && el.querySelector('[data-plain]')) render(); }, 30000);
       });
@@ -492,6 +549,9 @@
   window.mkCompaniesPage = page;
   window.mkCompaniesCanSeeMoney = canSeeMoney;
   window.mkCompaniesLogAccess = logAccess;
+  window.mkCompaniesOpenPortal = openTaxPortal;
+  window.mkCompaniesCopyText = copyText;
+  window.mkCompaniesPortalUrl = function () { return TAX_PORTAL_URL; };
   window.mkCompaniesState = state;
 
   window.__mkAfterRenderExtras = window.__mkAfterRenderExtras || [];
