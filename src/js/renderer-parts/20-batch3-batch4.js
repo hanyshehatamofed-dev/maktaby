@@ -204,7 +204,9 @@
  }
  function paintTopBar(){
   const t=$id('mkTopBar');if(!t)return;
-  if(titleOverride&&domHeadTitle()!==titleOverride)titleOverride='';
+  /* بنمسح العنوان بس لو الصفحة رسمت عنوان تاني فعليًا — مش لما تكون لسه بترسم (عنوان فاضي) */
+  const dh=domHeadTitle();
+  if(titleOverride&&dh&&dh!==titleOverride)titleOverride='';
   const el=$id('mkTopTitle');if(el){const v=titleOverride||pageTitle();if(el.textContent!==v)el.textContent=v;}
  }
  let lastY=0;
