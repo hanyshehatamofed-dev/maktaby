@@ -45,10 +45,8 @@
   html body .layout>.side #nav{display:none!important}
   html body .layout>.side #mkSidebarAccount{display:none!important}
   html body .layout>.main{padding-top:calc(52px + env(safe-area-inset-top))!important;width:100%!important;max-width:100%!important}
-  html body header.top.reference-topbar{padding:8px 10px!important;min-height:0!important;flex-wrap:nowrap!important;gap:6px!important}
-  html body header.top.reference-topbar .top-brand{display:none!important}
-  html body header.top.reference-topbar .top-user{padding:0!important;min-height:0!important;background:none!important;border:0!important;box-shadow:none!important;display:flex!important;flex-wrap:wrap!important;gap:4px 8px!important;align-items:center!important}
-  html body header.top.reference-topbar .top-user h1,html body header.top.reference-topbar .top-user h2,html body header.top.reference-topbar .top-user .greet{font-size:14px!important}
+  /* الهيدر القديم كله بيتشال على الموبايل: العنوان بقى في الشريط الرفيع فوق، والحساب في «المزيد» */
+  html body header.top.reference-topbar{display:none!important}
   html body #mkTopBar .mk-top-title{max-width:52vw}
   html body #mkHubBtn{bottom:calc(72px + env(safe-area-inset-bottom))!important}
   html body #mkHubMenu{bottom:calc(124px + env(safe-area-inset-bottom))!important}
