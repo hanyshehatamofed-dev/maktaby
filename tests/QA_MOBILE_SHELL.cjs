@@ -63,7 +63,7 @@ check('old tall header pieces are hidden on the phone only', () => {
   return /\.side \.brand\{display:none!important\}/.test(b) &&
     /\.side #nav\{display:none!important\}/.test(b) &&
     /\.side #mkSidebarAccount\{display:none!important\}/.test(b) &&
-    /\.top-brand\{display:none!important\}/.test(b) &&
+    /header\.top\.reference-topbar\{display:none!important\}/.test(b) &&
     /#mkTopBar\{display:flex\}/.test(b);
 });
 
