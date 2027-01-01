@@ -164,8 +164,9 @@
   /* كارت الحساب عايش بره الشيت: بنمسك العقدة قبل ما نفضّي المحتوى ونرجّعها في الآخر */
   const acct=$id('mkSidebarAccount');
   sheet.innerHTML='';
-  document.querySelectorAll('#nav button[data-page]').forEach(n=>{
-   if(MAIN.some(x=>x[0]===n.dataset.page))return;
+  /* كل أزرار القائمة: فيه أقسام بتتضاف من موديولات (زي «الشركات») بـdata-mk من غير data-page */
+  document.querySelectorAll('#nav button').forEach(n=>{
+   if(n.dataset.page&&MAIN.some(x=>x[0]===n.dataset.page))return;
    if(getComputedStyle(n).display==='none')return;
    const b=document.createElement('button');b.type='button';b.textContent=(n.textContent||'').trim();b.addEventListener('click',()=>{closeMore();n.click();});sheet.appendChild(b);
   });
