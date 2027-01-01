@@ -171,7 +171,7 @@
         '<td>' + X(c.username || '—') + '</td>' +
         '<td>' + (hasPass ? '<button type="button" class="btn light" data-reveal="' + X(r.id) + '">إظهار</button>' : '<span class="sub">—</span>') + '</td>' +
         '<td style="white-space:nowrap">' +
-        '<button type="button" class="btn light" data-portal="' + X(r.id) + '">افتح موقع الضرائب</button> ' +
+        '<button type="button" class="btn light" data-portal="' + X(r.id) + '" title="افتح موقع مصلحة الضرائب في تاب جديد">موقع الضرائب ↗</button> ' +
         '<button type="button" class="btn light" data-edit="' + X(r.id) + '">تعديل</button> ' +
         '<button type="button" class="btn danger" data-del="' + X(r.id) + '">حذف</button>' +
         '</td>' +
