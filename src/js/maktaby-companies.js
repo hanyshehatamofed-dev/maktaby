@@ -224,7 +224,7 @@
     }).catch(function (e) {
       ov.innerHTML = '<div class="panel" style="padding:16px"><b>تعذر تحميل الشركات</b><div class="sub" style="margin-top:6px">' +
         X((e && (e.message || e.error_description)) || e) + '</div>' +
-        '<div class="sub" style="margin-top:6px">لو دي أول مرة، لازم تشغّل سكربت SQL بتاع الجدولين في Supabase.</div>' +
+        '<div class="sub" style="margin-top:6px">لو دي أول مرة، شغّل سكربت <b>supabase/sql/2027-01-01-companies.sql</b> في Supabase مرة واحدة (وفيه ملف rollback جنبه).</div>' +
         '<div style="margin-top:10px"><button type="button" class="btn light" data-close>إغلاق</button> ' +
         '<button type="button" class="btn goldbtn" data-retry>إعادة المحاولة</button></div></div>';
       bind(ov);
