@@ -106,6 +106,13 @@ check('sessions tools button clears the bottom bar', () => {
   return /#mkSessionsToolsBtn,html body \.mk-sessions-tools-fab\{bottom:calc\(72px \+ env\(safe-area-inset-bottom\)\)!important\}/.test(src);
 });
 
+check('account card survives sheet rebuild (kept, not wiped)', () => {
+  const m = /function buildSheet\(\)\{([\s\S]*?)sheet\.innerHTML='';/.exec(src);
+  if (!m) throw new Error('buildSheet head not found');
+  if (!/mkSidebarAccount/.test(m[1])) throw new Error('card not captured before innerHTML reset');
+  return /wrap\.id='mkSheetAcct'/.test(src) && /placeAccount\(\)/.test(src);
+});
+
 const failures = checks.filter(c => !c.ok);
 console.log(JSON.stringify({ passed: checks.length - failures.length, total: checks.length, checks }, null, 2));
 if (failures.length) process.exit(1);
