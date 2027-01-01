@@ -8,7 +8,9 @@ const mod=fs.readFileSync(modPath,'utf8');
 const checks=[];const check=(name,ok)=>checks.push({name,ok:!!ok});
 check('calculator implementation extracted from main renderer',!renderer.includes('MAKTABY PRO 10.13.0 — Egyptian Legal & Fee Calculator'));
 // Re-baselined 2026-12-19: payroll + OCR moved out of the boot bundle (692,336 -> 602,307 bytes).
-check('main renderer stays inside its re-baselined budget',fs.statSync(path.join(root,'js/renderer.js')).size<619000);
+// Re-baselined 2027-01-01: the mobile shell (bottom bar, slim header, More sheet) has to be in the first load,
+// so the core renderer grew 619,000 -> 627,000 (measured 625,543). Lazy-loading it is a separate backlog item.
+check('main renderer stays inside its re-baselined budget',fs.statSync(path.join(root,'js/renderer.js')).size<627000);
 check('calculator module retains duplicate-load guard',mod.includes('__MAKTABY_EG_LEGAL_CALC_1091'));
 check('calculator module retains local-only storage notice',mod.includes('لم تُرحّل إلى حسابات الموكل أو السحابة'));
 check('calculator module retains render integration',mod.includes('const prior=render;render=function()'));
