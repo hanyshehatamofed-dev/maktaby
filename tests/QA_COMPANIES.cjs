@@ -238,7 +238,9 @@ const SAMPLE = [
   check('each row has the open-portal button for admin and manager', () => {
     const a = makeSandbox({ rows: SAMPLE, currentUser: ADMIN }); a.mkCompaniesState.rows = SAMPLE;
     const m = makeSandbox({ rows: SAMPLE, currentUser: MANAGER }); m.mkCompaniesState.rows = SAMPLE;
-    return a.mkCompaniesPage().includes('data-portal="c1"') && m.mkCompaniesPage().includes('data-portal="c1"');
+    const ah = a.mkCompaniesPage(), mh = m.mkCompaniesPage();
+    return ah.includes('data-portal="c1"') && mh.includes('data-portal="c1"') &&
+      ah.includes('موقع الضرائب ↗') && /title="افتح موقع مصلحة الضرائب/.test(ah);
   });
 
   await checkAsync('copy is logged as action=copy (not reveal)', async () => {
