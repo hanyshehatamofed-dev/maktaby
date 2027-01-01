@@ -139,7 +139,7 @@
  function buildBar(){
   if($id('mkBottomBar')||!document.body)return;
   bar=document.createElement('nav');bar.id='mkBottomBar';bar.setAttribute('aria-label','التنقل بين الأقسام');
-  MAIN.forEach(([p,l,ic,full])=>{const b=document.createElement('button');b.type='button';b.dataset.p=p;b.setAttribute('aria-label',full||l);b.innerHTML='<i aria-hidden="true">'+ic+'</i>'+l;b.addEventListener('click',()=>{closeMore();const n=navBtn(p)||navBtn(l);if(n)n.click();});bar.appendChild(b);});
+  MAIN.forEach(([p,l,ic,full])=>{const b=document.createElement('button');b.type='button';b.dataset.p=p;b.setAttribute('aria-label',full||l);b.innerHTML='<i aria-hidden="true">'+ic+'</i>'+l;b.addEventListener('click',()=>{closeMore();titleOverride='';const n=navBtn(p)||navBtn(l);if(n)n.click();});bar.appendChild(b);});
   const m=document.createElement('button');m.type='button';m.dataset.p='more';m.setAttribute('aria-label','كل الأقسام والحساب');m.innerHTML='<i aria-hidden="true">☰</i>المزيد';m.addEventListener('click',()=>{if(sheet.classList.contains('open')){closeMore();return;}buildSheet();sheet.classList.add('open');scrim.classList.add('open');});bar.appendChild(m);
   sheet=document.createElement('div');sheet.id='mkMoreSheet';scrim=document.createElement('div');scrim.id='mkMoreScrim';scrim.addEventListener('click',closeMore);
   document.body.append(scrim,sheet,bar);
@@ -168,7 +168,10 @@
   document.querySelectorAll('#nav button').forEach(n=>{
    if(n.dataset.page&&MAIN.some(x=>x[0]===n.dataset.page))return;
    if(getComputedStyle(n).display==='none')return;
-   const b=document.createElement('button');b.type='button';b.textContent=(n.textContent||'').trim();b.addEventListener('click',()=>{closeMore();n.click();});sheet.appendChild(b);
+   const label=(n.textContent||'').trim();
+   const b=document.createElement('button');b.type='button';b.textContent=label;
+   b.addEventListener('click',()=>{closeMore();titleOverride=n.dataset.page?'':(n.dataset.mk?label:titleOverride);n.click();setTimeout(paintTopBar,120);});
+   sheet.appendChild(b);
   });
   if(acct){const wrap=document.createElement('div');wrap.id='mkSheetAcct';wrap.className='mk-sheet-acct';wrap.appendChild(acct);sheet.appendChild(wrap);}
   else placeAccount();
@@ -191,9 +194,18 @@
   document.body.appendChild(t);
   paintTopBar();
  }
+ /* عنوان الصفحة: الأقسام اللي بتترسم من موديولات (زي «الشركات») مش بتغير page،
+    فبناخد العنوان من زرار القسم نفسه وبنتأكد إن الصفحة لسه مفتوحة قبل ما نعرضه. */
+ let titleOverride='';
+ function domHeadTitle(){
+  const app=$id('app');if(!app)return '';
+  const h=app.querySelector('.pagehead h1,.pagehead h2,.pagehead h3');
+  return h?(h.textContent||'').trim():'';
+ }
  function paintTopBar(){
   const t=$id('mkTopBar');if(!t)return;
-  const el=$id('mkTopTitle');if(el){const v=pageTitle();if(el.textContent!==v)el.textContent=v;}
+  if(titleOverride&&domHeadTitle()!==titleOverride)titleOverride='';
+  const el=$id('mkTopTitle');if(el){const v=titleOverride||pageTitle();if(el.textContent!==v)el.textContent=v;}
  }
  let lastY=0;
  function onScroll(){
