@@ -69,12 +69,14 @@ function makeSandbox(opts) {
   const overlays = {};
   const document = {
     readyState: 'complete',
-    body: { appendChild(el) { overlays[el.id] = el; } },
+    execCommand: () => true,
+    body: { appendChild(el) { overlays[el.id] = el; }, removeChild() {} },
     head: { appendChild() {} },
     createElement(tag) {
       return {
         tagName: tag, style: {}, dataset: {}, textContent: '', innerHTML: '',
-        setAttribute() {}, appendChild() {}, remove() { const i = navChildren.indexOf(this); if (i > -1) navChildren.splice(i, 1); },
+        setAttribute() {}, appendChild() {}, select() {}, focus() {},
+        remove() { const i = navChildren.indexOf(this); if (i > -1) navChildren.splice(i, 1); },
         querySelector: () => null, querySelectorAll: () => []
       };
     },
@@ -208,6 +210,61 @@ const SAMPLE = [
     const adminHtml = aSbx.mkCompaniesPage();
     const mgrHtml = mSbx.mkCompaniesPage();
     return adminHtml.includes('data-log') && !mgrHtml.includes('data-log');
+  });
+
+  /* ---------- موقع الضرائب (زرار + نسخ) ---------- */
+  check('tax portal URL is hardcoded and is the ETA portal', () => {
+    const sbx = makeSandbox({ rows: SAMPLE });
+    return sbx.mkCompaniesPortalUrl() === 'https://portal.eta.gov.eg/ar/home' &&
+      /var TAX_PORTAL_URL = 'https:\/\/portal\.eta\.gov\.eg\/ar\/home';/.test(source);
+  });
+
+  check('portal URL never comes from row data', () => {
+    const fn = /function openTaxPortal\(\) \{([\s\S]*?)\n  \}/.exec(source);
+    if (!fn) throw new Error('openTaxPortal not found');
+    const body = fn[1];
+    return body.includes('window.open(TAX_PORTAL_URL') && !/\brow\b|\.url\b|link|href/.test(body);
+  });
+
+  check('portal opens in a new tab with noopener', () => {
+    let opened = null;
+    const sbx = makeSandbox({ rows: SAMPLE, currentUser: MANAGER });
+    sbx.window.open = (u, t, f) => { opened = { u, t, f }; return null; };
+    sbx.mkCompaniesOpenPortal();
+    return opened && opened.u === 'https://portal.eta.gov.eg/ar/home' && opened.t === '_blank' &&
+      /noopener/.test(String(opened.f)) && /noreferrer/.test(String(opened.f));
+  });
+
+  check('each row has the open-portal button for admin and manager', () => {
+    const a = makeSandbox({ rows: SAMPLE, currentUser: ADMIN }); a.mkCompaniesState.rows = SAMPLE;
+    const m = makeSandbox({ rows: SAMPLE, currentUser: MANAGER }); m.mkCompaniesState.rows = SAMPLE;
+    return a.mkCompaniesPage().includes('data-portal="c1"') && m.mkCompaniesPage().includes('data-portal="c1"');
+  });
+
+  await checkAsync('copy is logged as action=copy (not reveal)', async () => {
+    const sbx = makeSandbox({ rows: SAMPLE, currentUser: MANAGER });
+    sbx.mkCompaniesLogAccess('c1', true, 'copy');
+    await new Promise(r => setTimeout(r, 0));
+    const row = sbx.__inserts[0];
+    return !!row && row.action === 'copy' && row.company_id === 'c1' && row.ok === true;
+  });
+
+  await checkAsync('copyText copies without the clipboard API (fallback path)', async () => {
+    const sbx = makeSandbox({ rows: SAMPLE });
+    const ok = await sbx.mkCompaniesCopyText('P@ssw0rd-2027');
+    return ok === true;
+  });
+
+  check('reveal dialog offers copy-user, copy-pass and open-portal', () => {
+    const src = source;
+    return /data-copy-user/.test(src) && /data-copy-pass/.test(src) && /data-open-portal/.test(src) &&
+      /البرنامج بينسخ بس/.test(src);
+  });
+
+  check('no autofill: module never touches another origin', () => {
+    // لا fetch ولا postMessage ولا حقن في تاب تاني — النسخ يدوي بيد المستخدم
+    return !/postMessage\(/.test(source) && !/document\.cookie/.test(source) &&
+      !/fetch\(TAX_PORTAL_URL/.test(source);
   });
 
   /* ---------- الـSQL ---------- */
