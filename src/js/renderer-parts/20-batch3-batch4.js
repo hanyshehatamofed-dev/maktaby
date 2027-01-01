@@ -53,6 +53,8 @@
   html body .footer-connection{bottom:calc(74px + env(safe-area-inset-bottom))!important}
   html body #mkFloatingNotifPanel{bottom:calc(124px + env(safe-area-inset-bottom))!important;max-height:58vh!important}
   html body #mkCourtFab{bottom:calc(72px + env(safe-area-inset-bottom))!important}
+  /* زرار «أدوات الجلسات» العائم كان بيغطي الشريط السفلي في صفحة القضايا */
+  html body #mkSessionsToolsBtn,html body .mk-sessions-tools-fab{bottom:calc(72px + env(safe-area-inset-bottom))!important}
   /* أي شريط/لوحة ثابتة فوق بتتحرك تحت الهيدر الرفيع بدل ما تغطيه */
   html body #mkOverdueBar{top:calc(50px + env(safe-area-inset-top))!important;max-height:42vh;overflow:auto}
   html body #mkFloatingNotifPanel{top:calc(50px + env(safe-area-inset-top))!important}
@@ -146,29 +148,17 @@
  /* كارت الحساب الحالي بيتنقل من الشريط الجانبي لشيت «المزيد» على الموبايل، ويرجع مكانه على الديسكتوب. */
  function placeAccount(){
   const card=$id('mkSidebarAccount');if(!card)return;
-  if(isPhone()){
-    if(!sheet)return;
-    let wrap=$id('mkSheetAcct');
-    if(!wrap){wrap=document.createElement('div');wrap.id='mkSheetAcct';wrap.className='mk-sheet-acct';}
-    if(card.parentElement!==wrap)wrap.appendChild(card);
-    if(wrap.parentElement!==sheet)sheet.appendChild(wrap);
-  } else {
-    const side=document.querySelector('.layout>.side');
-    if(side&&card.parentElement!==side)side.appendChild(card);
-    const w=$id('mkSheetAcct');if(w&&w.parentElement)w.parentElement.removeChild(w);
-  }
+  if(isPhone()){ if(sheet&&card.parentElement!==sheet){ const wrap=document.createElement('div');wrap.className='mk-sheet-acct';wrap.style.gridColumn='1/-1';sheet.appendChild(wrap);wrap.appendChild(card); } }
+  else { const side=document.querySelector('.layout>.side'); if(side&&card.parentElement!==side){ side.appendChild(card); } }
  }
  function buildSheet(){
-  /* كارت الحساب عايش بره الشيت: بنمسك العقدة قبل ما نفضّي المحتوى ونرجّعها في الآخر */
-  const acct=$id('mkSidebarAccount');
   sheet.innerHTML='';
   document.querySelectorAll('#nav button[data-page]').forEach(n=>{
    if(MAIN.some(x=>x[0]===n.dataset.page))return;
    if(getComputedStyle(n).display==='none')return;
    const b=document.createElement('button');b.type='button';b.textContent=(n.textContent||'').trim();b.addEventListener('click',()=>{closeMore();n.click();});sheet.appendChild(b);
   });
-  if(acct){const wrap=document.createElement('div');wrap.id='mkSheetAcct';wrap.className='mk-sheet-acct';wrap.appendChild(acct);sheet.appendChild(wrap);}
-  else placeAccount();
+  placeAccount();
  }
  function pageTitle(){
   if(PAGE_TITLES[page])return PAGE_TITLES[page];
