@@ -6,7 +6,10 @@ const path = require('path');
 
 const root = path.resolve(__dirname, '..');
 const partPath = path.join(root, 'src/js/renderer-parts/20-batch3-batch4.js');
-const src = fs.readFileSync(partPath, 'utf8');
+const shellPath = path.join(root, 'src/js/maktaby-mobile-shell.js');
+/* شل الموبايل اتفصل من الـcore renderer (يناير ٢٠٢٧): الشريط والهيدر والشيت بقوا في موديول مستقل،
+   فبنفحص الموديول الجديد + الجزء اللي فضل في 20-batch3-batch4.js مع بعض. */
+const src = fs.readFileSync(shellPath, 'utf8') + '\n' + fs.readFileSync(partPath, 'utf8');
 
 const checks = [];
 const check = (name, fn) => {
