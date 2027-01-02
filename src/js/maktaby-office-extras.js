@@ -983,10 +983,8 @@
   show.forEach(x=>seen[x.id]=t);try{localStorage.setItem(DAYKEY,JSON.stringify(seen))}catch(e){}
   let m=document.getElementById('mkAppealRemindModal');if(m)m.remove();
   m=document.createElement('div');m.id='mkAppealRemindModal';m.setAttribute('dir','rtl');
-  /* كارت في الركن مش مودال حاجب: التنبيه يفضل ظاهر من غير ما يغطي الشاشة أو يمنع الشغل */
-  const small=!!(window.matchMedia&&window.matchMedia('(max-width:760px)').matches);
-  m.style.cssText='position:fixed;left:12px;bottom:'+(small?'calc(84px + env(safe-area-inset-bottom))':'16px')+';z-index:2147482001;display:block;padding:0;pointer-events:none;max-width:min(430px,calc(100vw - 24px))';
-  const box=document.createElement('div');box.style.cssText='background:#fff;color:#172536;border-radius:14px;max-width:560px;width:100%;max-height:'+(small?'46vh':'60vh')+';overflow:auto;padding:12px 14px;box-shadow:0 8px 30px #0004;border:1px solid #e6eaf0;pointer-events:auto';
+  m.style.cssText='position:fixed;inset:0;z-index:2147482001;background:#0007;display:flex;align-items:center;justify-content:center;padding:12px';
+  const box=document.createElement('div');box.style.cssText='background:#fff;color:#172536;border-radius:14px;max-width:560px;width:100%;max-height:85vh;overflow:auto;padding:14px 16px;box-shadow:0 10px 40px #0006';
   m.appendChild(box);document.body.appendChild(m);
   m.addEventListener('mousedown',e=>{if(e.target===m)m.remove()});
   box.innerHTML='<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="flex:1;font-size:16px">⏳ تنبيه مواعيد الطعن</b><button type="button" class="btn light" data-x>إغلاق تنبيه اليوم</button></div>'+
