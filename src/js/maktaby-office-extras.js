@@ -709,6 +709,30 @@
   return 'جلسات يوم '+dayName(day)+' '+day+' ('+list.length+'):\n\n'+rows.join('\n')+(list.length>40?'\n... و'+(list.length-40)+' أخرى':'');
  }
  const open=url=>window.open(url,'_blank','noopener');
+ /* واتساب العادي مش الأعمال: على أندرويد بنفتح intent صريح على حزمة com.whatsapp،
+    وأي بيئة تانية (iOS/ديسكتوب) بترجع لـwa.me زي الأول. مفيش إرسال تلقائي. */
+ const isAndroid=()=>/Android/i.test(navigator.userAgent||'');
+ function waLink(phoneNum,text){
+  const digits=String(phoneNum||'').replace(/[^0-9]/g,'');
+  const enc=encodeURIComponent(String(text||''));
+  if(isAndroid()&&digits)return 'intent://send?phone='+digits+'&text='+enc+'#Intent;scheme=whatsapp;package=com.whatsapp;end';
+  return 'https://wa.me/'+(digits?digits+'?text='+enc:'?text='+enc);
+ }
+ function waOpen(phoneNum,text){
+  const digits=String(phoneNum||'').replace(/[^0-9]/g,'');
+  const enc=encodeURIComponent(String(text||''));
+  const web='https://wa.me/'+(digits?digits+'?text='+enc:'?text='+enc);
+  if(!(isAndroid()&&digits)){open(web);return;}
+  let left=false;
+  const mark=()=>{left=true;};
+  try{document.addEventListener('visibilitychange',mark,{once:true});window.addEventListener('blur',mark,{once:true});}catch(e){}
+  try{window.location.href=waLink(phoneNum,text);}catch(e){}
+  setTimeout(function(){
+   try{document.removeEventListener('visibilitychange',mark);window.removeEventListener('blur',mark);}catch(e){}
+   if(!left&&!document.hidden)open(web);
+  },1200);
+ }
+ window.mkWaLink=waLink;
  function panel(){
   let day=defDay();
   let m=document.getElementById('mkRemModal');if(m)m.remove();
@@ -743,8 +767,8 @@
     (list.length?list.map((c,i)=>rowHtml(c,i)).join(''):'<div style="padding:12px;color:#778">لا توجد جلسات في هذا اليوم.</div>');
    box.querySelector('[data-x]').onclick=()=>m.remove();
    box.querySelector('[data-d]').onchange=e=>{if(/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)){day=e.target.value;draw()}};
-   const dg=box.querySelector('[data-dg]');if(dg)dg.onclick=()=>open('https://wa.me/?text='+encodeURIComponent(digest(list,day)));
-   box.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{const c=list[+b.dataset.c];const p=rowPhone(c,box);if(p){open('https://wa.me/'+p+'?text='+encodeURIComponent(clientMsg(c,day)));return;}const inp=box.querySelector('[data-ph="'+b.dataset.c+'"]');if(inp){inp.focus();alert('سجّل رقم الموكل الأول ثم اضغط «حفظ الرقم».');}});
+   const dg=box.querySelector('[data-dg]');if(dg)dg.onclick=()=>waOpen('',digest(list,day));
+   box.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{const c=list[+b.dataset.c];const p=rowPhone(c,box);if(p){waOpen(p,clientMsg(c,day));return;}const inp=box.querySelector('[data-ph="'+b.dataset.c+'"]');if(inp){inp.focus();alert('سجّل رقم الموكل الأول ثم اضغط «حفظ الرقم».');}});
    box.querySelectorAll('[data-save]').forEach(b=>b.onclick=async()=>{
     const i=b.dataset.save,c=list[+i],inp=box.querySelector('[data-ph="'+i+'"]');
     const hits=clientHits(c.client);
