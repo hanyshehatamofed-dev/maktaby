@@ -666,11 +666,40 @@
  };
  const dayName=s=>{try{const p=s.split('-').map(Number);return new Date(p[0],p[1]-1,p[2],12).toLocaleDateString('ar-EG-u-nu-latn',{weekday:'long'})}catch(e){return ''}};
  function sessionsOn(day){try{return (db.cases||[]).filter(c=>c&&!c.archived&&String(c.date||'').slice(0,10)===day)}catch(e){return []}}
+ function clientHits(name){
+  const k=nz(name);if(!k)return [];
+  return (db.clients||[]).filter(c=>nz(c.name)===k);
+ }
  function clientPhone(name){
-  const k=nz(name);if(!k)return '';
-  const hits=(db.clients||[]).filter(c=>nz(c.name)===k);
-  if(hits.length!==1)return '';          // ambiguous or none: never guess a number
+  const hits=clientHits(name);
+  if(hits.length!==1)return '';
   return phone(hits[0].phone)||phone(hits[0].phone2);
+ }
+ /* تسمية مختصرة تميّز الموكلين اللي بنفس الاسم: آخر ٤ من الرقم القومي + الرقم المسجل */
+ function clientTag(c){
+  const nid=String(c.nationalId||'').replace(/[^0-9]/g,'');
+  const tel=phone(c.phone)||phone(c.phone2);
+  const bits=[];if(nid)bits.push('قومي …'+nid.slice(-4));if(tel)bits.push(tel);
+  return bits.join(' · ');
+ }
+ async function saveClientPhone(c,raw){
+  const v=phone(raw);
+  if(!v){alert('اكتب رقم هاتف صحيح (موبايل ١١ رقم أو الرقم بالكود الدولي).');return false;}
+  const before=c.phone||'';c.phone=v;
+  try{
+   if(typeof save==='function')await save();
+   else if(typeof saveCloudState==='function')await saveCloudState({persistLocal:false});
+  }catch(e){c.phone=before;alert('تعذر حفظ الرقم: '+String(e&&e.message||e));return false;}
+  return true;
+ }
+ /* مفيش سجل موكل بالاسم ده: بننشئ سجل بالاسم عشان الرقم يتحفظ على موكل حقيقي */
+ function ensureClient(name){
+  const hits=clientHits(name);
+  if(hits.length===1)return hits[0];
+  if(hits.length>1)return null;
+  const c={name:String(name||'').trim(),phone:'',phone2:'',nationalId:'',subject:'أُضيف من تذكيرات الجلسات',notes:''};
+  (db.clients=db.clients||[]).push(c);
+  return c;
  }
  function clientMsg(c,day){
   return 'السيد/ة '+String(c.client||'').trim()+'،\nنذكّركم بأن جلسة دعواكم'+(c.number?' رقم '+c.number:'')+(c.court?' أمام '+c.court:'')+(c.circuit?' ('+c.circuit+')':'')+' يوم '+dayName(day)+' الموافق '+day+'.\nمكتب هاني شحاتة للمحاماة';
@@ -688,16 +717,47 @@
   const box=document.createElement('div');box.style.cssText='background:#fff;color:#172536;border-radius:14px;max-width:640px;width:100%;max-height:88vh;overflow:auto;padding:14px 16px;box-shadow:0 10px 40px #0006';
   m.appendChild(box);document.body.appendChild(m);
   m.addEventListener('mousedown',e=>{if(e.target===m)m.remove()});
+  /* صف الجلسة: اسم/دعوى، حالة الرقم، اختيار لو الاسم مكرر، وحقل تسجيل الرقم */
+  function rowPhone(c,box){
+   const hits=clientHits(c.client);
+   if(hits.length>1){const sel=box.querySelector('[data-pick="'+list.indexOf(c)+'"]');const h=hits[Number(sel&&sel.value||0)];return h?(phone(h.phone)||phone(h.phone2)):'';}
+   if(hits.length===1)return phone(hits[0].phone)||phone(hits[0].phone2);
+   return '';
+  }
+  function rowHtml(c,i){
+   const hits=clientHits(c.client);
+   const sel=(hits.length>1)?('<select data-pick="'+i+'" style="padding:5px 8px;border:1px solid #cfd6df;border-radius:8px;max-width:100%">'+hits.map((h,j)=>'<option value="'+j+'">'+X(h.name+(clientTag(h)?' — '+clientTag(h):' — بدون رقم'))+'</option>').join('')+'</select>'):'';
+   let state='';
+   if(hits.length===1){const tel=phone(hits[0].phone)||phone(hits[0].phone2);state=tel?('<span style="font-size:12px;color:#1a7f52">📱 '+X(tel)+'</span>'):'<span style="font-size:12px;color:#a66">الموكل موجود بس مفيش رقم مسجل</span>';}
+   else if(hits.length>1){state='<span style="font-size:12px;color:#a66">فيه '+hits.length+' موكلين بالاسم ده — اختر الشخص الصح</span>';}
+   else {state='<span style="font-size:12px;color:#a66">مفيش سجل موكل بالاسم ده</span>';}
+   const cur=hits.length===1?(phone(hits[0].phone)||phone(hits[0].phone2)):'';
+   return '<div style="padding:10px 0;border-top:1px solid #e6eaf0"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:200px"><b>'+X(c.client||'—')+'</b><div style="font-size:12px;color:#667">'+X(c.number||'')+' · '+X(c.court||'')+(c.circuit?' · '+X(c.circuit):'')+'</div><div style="margin-top:4px">'+state+'</div></div><button type="button" class="btn light" data-c="'+i+'">إرسال للموكل</button></div>'+
+    '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px">'+sel+'<input data-ph="'+i+'" type="tel" inputmode="tel" value="'+X(cur)+'" placeholder="رقم الموكل" style="padding:5px 8px;border:1px solid #cfd6df;border-radius:8px;min-width:150px"><button type="button" class="btn light" data-save="'+i+'">'+(cur?'تعديل الرقم':'حفظ الرقم')+'</button></div></div>';
+  }
   function draw(){
    const list=sessionsOn(day);
    box.innerHTML='<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b style="flex:1;font-size:16px">📲 تذكيرات الجلسات على واتساب</b><button type="button" class="btn light" data-x>إغلاق</button></div>'+
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><label>التاريخ <input type="date" data-d value="'+X(day)+'" style="padding:5px;border:1px solid #cfd6df;border-radius:8px"></label><span style="color:#667;font-size:12px">'+X(dayName(day))+' · '+list.length+' جلسة</span>'+(list.length?'<button type="button" class="btn goldbtn" data-dg>إرسال ملخص اليوم (لك أو للمحامين)</button>':'')+'</div>'+
     '<div style="font-size:12px;color:#667;margin-bottom:6px">كل زر يفتح واتساب بالرسالة جاهزة وتضغط إرسال بنفسك. لا يُرسل شيء تلقائيا. رسالة الموكل لا تحتوي على أتعاب ولا ملاحظات داخلية.</div>'+
-    (list.length?list.map((c,i)=>{const p=clientPhone(c.client);return '<div style="padding:8px 0;border-top:1px solid #e6eaf0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:200px"><b>'+X(c.client||'—')+'</b><div style="font-size:12px;color:#667">'+X(c.number||'')+' · '+X(c.court||'')+(c.circuit?' · '+X(c.circuit):'')+'</div></div>'+(p?'<button type="button" class="btn light" data-c="'+i+'">إرسال للموكل</button>':'<span style="font-size:12px;color:#a66">لا يوجد رقم مسجل لهذا الموكل (أو الاسم مكرر)</span>')+'</div>'}).join(''):'<div style="padding:12px;color:#778">لا توجد جلسات في هذا اليوم.</div>');
+    (list.length?list.map((c,i)=>rowHtml(c,i)).join(''):'<div style="padding:12px;color:#778">لا توجد جلسات في هذا اليوم.</div>');
    box.querySelector('[data-x]').onclick=()=>m.remove();
    box.querySelector('[data-d]').onchange=e=>{if(/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)){day=e.target.value;draw()}};
    const dg=box.querySelector('[data-dg]');if(dg)dg.onclick=()=>open('https://wa.me/?text='+encodeURIComponent(digest(list,day)));
-   box.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{const c=list[+b.dataset.c];const p=clientPhone(c.client);if(p)open('https://wa.me/'+p+'?text='+encodeURIComponent(clientMsg(c,day)))});
+   box.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{const c=list[+b.dataset.c];const p=rowPhone(c,box);if(p){open('https://wa.me/'+p+'?text='+encodeURIComponent(clientMsg(c,day)));return;}const inp=box.querySelector('[data-ph="'+b.dataset.c+'"]');if(inp){inp.focus();alert('سجّل رقم الموكل الأول ثم اضغط «حفظ الرقم».');}});
+   box.querySelectorAll('[data-save]').forEach(b=>b.onclick=async()=>{
+    const i=b.dataset.save,c=list[+i],inp=box.querySelector('[data-ph="'+i+'"]');
+    const hits=clientHits(c.client);
+    let target=null;
+    if(hits.length>1){const sel=box.querySelector('[data-pick="'+i+'"]');target=hits[Number(sel&&sel.value||0)]||null;}
+    else target=hits[0]||ensureClient(c.client);
+    if(!target){alert('اختر الموكل من القائمة الأول.');return;}
+    b.disabled=true;
+    const ok=await saveClientPhone(target,inp?inp.value:'');
+    b.disabled=false;
+    if(ok)draw();
+   });
+   box.querySelectorAll('[data-pick]').forEach(sel=>sel.onchange=()=>draw());
   }
   draw();
  }
