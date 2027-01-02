@@ -3,6 +3,8 @@
 <html dir="rtl" lang="ar">
 <head>
 <meta charset="utf-8"/>
+<link rel="preload" href="/fonts/noto-sans-arabic-ar.woff2" as="font" type="font/woff2" crossorigin/>
+<link rel="preload" href="/fonts/noto-sans-arabic-lat.woff2" as="font" type="font/woff2" crossorigin/>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin/>
 <link rel="preconnect" href="https://unpkg.com" crossorigin/>
 <link rel="dns-prefetch" href="https://cdn.jsdelivr.net"/>
@@ -272,4 +274,31 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
       .catch(function (error) { console.warn('MAKTABY PWA registration skipped:', error); });
   });
 }
-</script></body></html>
+</script><script>
+/* MAKTABY design system v1: كلاس .ds-v1 على الـbody للشاشات الخمسة بس
+   (الرئيسية، العملاء، القضايا، المهام، الحسابات) — التوكنز في app.css. */
+(function(){
+  var SECS=['dashboard','clients','clientsHub','clientProfile','cases','caseProfile','tasks','annHub','officeAccounts','accounts','income','expenses'];
+  function currentPage(){
+    var p=window.page;
+    if(!p){var a=document.querySelector('#nav button.active[data-page]');if(a)p=a.getAttribute('data-page');}
+    return String(p||'');
+  }
+  function apply(){
+    var on=SECS.indexOf(currentPage())>-1;
+    if(document.body&&document.body.classList.contains('ds-v1')!==on)document.body.classList.toggle('ds-v1',on);
+  }
+  var t=null;
+  function soon(){if(t)clearTimeout(t);t=setTimeout(apply,60);}
+  function start(){
+    apply();
+    var nav=document.getElementById('nav');
+    if(nav)new MutationObserver(soon).observe(nav,{subtree:true,attributes:true,attributeFilter:['class']});
+    var app=document.getElementById('app');
+    if(app)new MutationObserver(soon).observe(app,{childList:true,subtree:false});
+    document.addEventListener('click',soon,true);
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();
+</script>
+</body></html>
