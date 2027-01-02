@@ -3,7 +3,7 @@
    reconnect/visibility refresh are safety nets. No local data is pushed blindly. */
 (()=>{'use strict';
   const SYNC_VERSION='10.0.0';
-  let poller=null, refreshTimer=null, refreshInFlight=false, lastSuccessfulSync=0;
+  let poller=null, refreshTimer=null, refreshInFlight=false, lastSuccessfulSync=0, realtimeState='connecting', safetyPoller=null;
   const status=(msg)=>{try{if(typeof setCloudStatus==='function')setCloudStatus(msg);const b=document.getElementById('cloudStatus');if(b)b.title='MAKTABY '+SYNC_VERSION+' | آخر اتصال ناجح: '+(lastSuccessfulSync?new Date(lastSuccessfulSync).toLocaleTimeString('ar-EG'):'لم يتم بعد');}catch{}};
   function sessionEditorIsActive(){
     const el=document.activeElement;
@@ -69,15 +69,31 @@
       .on('postgres_changes',{event:'*',schema:'public',table:'office_financial_state'},(p)=>queueStateRefresh('office_financial_state',p))
       .on('postgres_changes',{event:'*',schema:'public',table:'approval_requests'},()=>{queueRefresh('approval_requests');if(typeof refreshApprovalRequests==='function')refreshApprovalRequests(false).catch(()=>{});})
       .subscribe((state)=>{
+        realtimeState=state;try{window.__mkRealtimeState=state;}catch(e){}
         if(state==='SUBSCRIBED'){status('اتصال مباشر — المزامنة الفورية مفعّلة ✓');queueRefresh('realtime-connected',100);}
         else if(state==='CHANNEL_ERROR'||state==='TIMED_OUT'||state==='CLOSED'){status('الاتصال المباشر غير مستقر — المزامنة الاحتياطية تعمل');}
       });
     if(poller)clearInterval(poller);
-    // 15-second fallback catches changes even if realtime delivery is interrupted.
-    poller=setInterval(()=>safeRefresh('15-second-fallback'),15000);
+    /* poller = fallback فقط: بيشتغل لو Realtime مش متصل، وبيقف لما التاب مخفي. */
+    poller=setInterval(()=>{
+      if(document.hidden)return;
+      if(realtimeState==='SUBSCRIBED')return;
+      safeRefresh('15-second-fallback');
+    },15000);
     if(approvalPoller)clearInterval(approvalPoller);
     if(typeof canReview==='function'&&canReview()&&typeof refreshApprovalRequests==='function')
-      approvalPoller=setInterval(()=>refreshApprovalRequests(true).catch(()=>{}),20000);
+      approvalPoller=setInterval(()=>{
+        if(document.hidden)return;
+        if(realtimeState==='SUBSCRIBED')return;
+        refreshApprovalRequests(true).catch(()=>{});
+      },20000);
+    /* safety net بطيء (٥ دقايق) بدل السؤال كل ١٥ ثانية. */
+    if(safetyPoller)clearInterval(safetyPoller);
+    safetyPoller=setInterval(()=>{
+      if(document.hidden)return;
+      if(realtimeState!=='SUBSCRIBED')return;
+      safeRefresh('2-minute-safety-net');
+    },120000);
     status('تم تشغيل المزامنة — جارٍ التحقق…');
   };
   // Recheck immediately when the app returns to foreground or network is restored.
