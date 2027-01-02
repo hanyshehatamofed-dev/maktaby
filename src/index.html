@@ -140,7 +140,7 @@ window.MAKTABY_ASSET_URL = builtAsset;
     }catch(e){}
   }
   function startCore(){
-    return loadScript('js/maktaby-store.js').then(()=>loadScript('js/maktaby-task-archive.js')).then(()=>loadScript('js/weekly-overview.js')).then(()=>loadScript('js/renderer.js')).then(()=>loadScript('js/maktaby-nav-hide-fees.js').catch(e=>{console.warn('MAKTABY nav hide unavailable:',e);})).then(()=>{
+    return loadScript('js/maktaby-store.js').then(()=>loadScript('js/maktaby-task-archive.js')).then(()=>loadScript('js/weekly-overview.js')).then(()=>loadScript('js/renderer.js')).then(()=>{if(!(window.matchMedia&&window.matchMedia('(max-width:760px)').matches))return null;return loadScript('js/maktaby-mobile-shell.js').catch(e=>{console.warn('MAKTABY mobile shell unavailable:',e);});}).then(()=>loadScript('js/maktaby-nav-hide-fees.js').catch(e=>{console.warn('MAKTABY nav hide unavailable:',e);})).then(()=>{
       buildEarlyNav();
       // Large business features are separate classic-script bundles and are fetched only on first navigation.
       const featurePromises=new Map();
