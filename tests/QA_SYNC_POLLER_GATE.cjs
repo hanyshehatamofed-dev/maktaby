@@ -43,6 +43,17 @@ check('no data writes added', () => {
   return !/\bsb\.from\(/.test(stripped) && !/\.insert\(|\.update\(|\.delete\(/.test(stripped);
 });
 
+check('version-stamp probe is skipped while Realtime is live', () => {
+  const extras = fs.readFileSync(path.join(root, 'src/js/maktaby-office-extras.js'), 'utf8');
+  const m = /function gate\(fn\)\{([\s\S]*?)return async function\(\)\{([\s\S]*?)if\(!currentUser/.exec(extras);
+  if (!m) throw new Error('gate not found in office-extras');
+  return /__mkRealtimeState==='SUBSCRIBED'/.test(m[2]);
+});
+
+check('realtime state is published for other modules', () => {
+  return /window\.__mkRealtimeState=state;/.test(src);
+});
+
 const failures = checks.filter(c => !c.ok);
 console.log(JSON.stringify({ passed: checks.length - failures.length, total: checks.length, checks }, null, 2));
 if (failures.length) process.exit(1);
