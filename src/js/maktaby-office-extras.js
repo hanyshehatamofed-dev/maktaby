@@ -1461,7 +1461,7 @@
    ticks++;
    try{
     /* Realtime متصل = مفيش داعي نسأل: شبكة أمان كل ٥ دقايق بس */
-    if(!document.hidden&&window.__mkRealtimeState==='SUBSCRIBED'){stats.realtimeSkip=(stats.realtimeSkip||0)+1;if(ticks%20!==0)return;}
+    if(!document.hidden&&window.__mkRealtimeState==='SUBSCRIBED'){stats.realtimeSkip=(stats.realtimeSkip||0)+1;if(ticks%8!==0)return;}
     if(!currentUser||document.hidden||window.__maktabyCloudRefreshPending||ticks%4===0||!navigator.onLine){stats.full++;return fn.apply(this,arguments);}
     const same=await probe();
     if(same){stats.skipped++;return;}
