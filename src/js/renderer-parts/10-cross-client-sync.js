@@ -92,8 +92,8 @@
     safetyPoller=setInterval(()=>{
       if(document.hidden)return;
       if(realtimeState!=='SUBSCRIBED')return;
-      safeRefresh('5-minute-safety-net');
-    },300000);
+      safeRefresh('2-minute-safety-net');
+    },120000);
     status('تم تشغيل المزامنة — جارٍ التحقق…');
   };
   // Recheck immediately when the app returns to foreground or network is restored.
