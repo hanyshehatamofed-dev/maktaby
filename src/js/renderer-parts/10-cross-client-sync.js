@@ -69,7 +69,7 @@
       .on('postgres_changes',{event:'*',schema:'public',table:'office_financial_state'},(p)=>queueStateRefresh('office_financial_state',p))
       .on('postgres_changes',{event:'*',schema:'public',table:'approval_requests'},()=>{queueRefresh('approval_requests');if(typeof refreshApprovalRequests==='function')refreshApprovalRequests(false).catch(()=>{});})
       .subscribe((state)=>{
-        realtimeState=state;
+        realtimeState=state;try{window.__mkRealtimeState=state;}catch(e){}
         if(state==='SUBSCRIBED'){status('اتصال مباشر — المزامنة الفورية مفعّلة ✓');queueRefresh('realtime-connected',100);}
         else if(state==='CHANNEL_ERROR'||state==='TIMED_OUT'||state==='CLOSED'){status('الاتصال المباشر غير مستقر — المزامنة الاحتياطية تعمل');}
       });
