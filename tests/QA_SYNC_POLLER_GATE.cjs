@@ -29,9 +29,9 @@ check('approval poller is gated the same way', () => {
 });
 
 check('a slow safety net still runs while Realtime is live', () => {
-  const m = /safetyPoller=setInterval\(\(\)=>\{([\s\S]*?)\},300000\);/.exec(src);
+  const m = /safetyPoller=setInterval\(\(\)=>\{([\s\S]*?)\},120000\);/.exec(src);
   if (!m) throw new Error('safety poller not found');
-  return /realtimeState!=='SUBSCRIBED'/.test(m[1]) && /safeRefresh\('5-minute-safety-net'\)/.test(m[1]);
+  return /realtimeState!=='SUBSCRIBED'/.test(m[1]) && /safeRefresh\('2-minute-safety-net'\)/.test(m[1]);
 });
 
 check('hidden tabs do no background polling at all', () => {
