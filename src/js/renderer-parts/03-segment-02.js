@@ -216,10 +216,24 @@ async function reviewEmployeeExpenseV54(expenseId,approve){
 }
 function fixedCommitmentViewV940(c,index){
   const title=String(c?.title??c?.item??'التزام غير مسمى');
-  const amount=Number(c?.amount??c?.monthlyAmount)||0;
+  const storedAmount=Number(c?.amount??c?.monthlyAmount)||0;
+  /* بند «مرتب <اسم>» بياخد قيمته من صفحة الرواتب (مصدر واحد للحقيقة) بدل رقم مكتوب بإيده. */
+  let amount=storedAmount,salaryLinked=false;
+  try{
+    const normName=v=>String(v||'').replace(/[\u064B-\u065F\u0670]/g,'').replace(/[إأآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/\s+/g,' ').trim().replace(/^[ادم]\s*\.\s*/,'');
+    const m=/^مرتب\s+(.+)$/.exec(title.trim().replace(/\s+/g,' '));
+    if(m){
+      const who=normName(m[1]);
+      const rows=((db&&db.payrollSettings)||[]).map(r=>({r,n:normName(r.employeeName)})).filter(x=>x.n);
+      let hit=rows.find(x=>x.n===who);
+      if(!hit&&who) hit=rows.find(x=>{const parts=x.n.split(' ');return parts.includes(who)||who.split(' ').every(w=>parts.includes(w));});
+      const sal=Number(hit&&hit.r&&hit.r.monthlySalary)||0;
+      if(sal>0){amount=sal;salaryLinked=true;}
+    }
+  }catch(e){}
   const dueDay=Number(c?.dueDay)||1;
-  const identity='fixed:'+JSON.stringify([title.trim().replace(/\s+/g,' ').toLocaleLowerCase('ar'),amount,dueDay]);
-  return {...c,id:c?.id||('legacy-'+identity),title,amount,dueDay,active:c?.active!==false};
+  const identity='fixed:'+JSON.stringify([title.trim().replace(/\s+/g,' ').toLocaleLowerCase('ar'),storedAmount,dueDay]);
+  return {...c,id:c?.id||('legacy-'+identity),title,amount,dueDay,active:c?.active!==false,salaryLinked};
 }
 // Keep the source-array index attached while hiding soft-deleted rows.
 // UI actions must target the original db.fixedCommitments index, never the filtered index.
